@@ -17,7 +17,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
   const { user, setUser } = useUser(), guard = useConfirm(), path = usePathname(), [d, setD] = useState<AdminQueue>(), [stop, setStop] = useState<{ code: string; message: string }>(), [error, setError] = useState(""), [busy, setBusy] = useState(false);
   const load = useCallback(async () => { try { setD(await api.adminQueue()); setStop(undefined); } catch (e: any) { if (e.status === 401) setUser(null); else if (e.status === 403) setStop(e); else setError(e.message); } }, [setUser]);
   useEffect(() => { setD(undefined); setStop(undefined); if (!user) return; load(); const t = setInterval(() => { if (!document.hidden) load(); }, 20_000); return () => clearInterval(t); }, [user?.id, load]);
-  useEffect(() => setError(""), [path]);
+  useEffect(() => { setError(""); document.querySelector(".side [aria-current]")?.scrollIntoView({ block: "nearest", inline: "center" }); }, [path, !!d]);
   const run = async (f: () => Promise<unknown>) => { setBusy(true); setError(""); try { await guard(f); await load(); } catch (e) { setError((e as Error).message); } finally { setBusy(false); } };
   const out = async () => { await api.logout().catch(() => {}); setUser(null); };
   if (user === null) return <SignIn />;
