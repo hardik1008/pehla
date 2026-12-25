@@ -9,6 +9,8 @@ const Env = z.object({
   WEB_ORIGIN: z.string().default("http://localhost:3000"),
   ADMIN_ORIGIN: z.string().default("http://localhost:3001"),
   MEMBER_DOMAINS: list, ADMIN_EMAILS: list,
+  // Local only: signs the shop in as this person, and the admin app in as the first of ADMIN_EMAILS.
+  AUTO_LOGIN: z.string().trim().toLowerCase().pipe(z.email()).optional(),
   SMTP_URL: z.string().optional(), MAIL_FROM: z.string().default("Pehla <hello@example.com>"),
   TRUST_PROXY_HOPS: z.coerce.number().default(1),
   VAPID_PUBLIC_KEY: z.string().optional(), VAPID_PRIVATE_KEY: z.string().optional(),
@@ -33,6 +35,8 @@ if (isProd && (!env.APP_KEY || !env.SMTP_URL)) throw new Error("APP_KEY and SMTP
 // Passkeys belong to the main site's name, so the admin site has to be that name or one under it.
 const host = (s: string) => new URL(s).hostname;
 if (host(env.ADMIN_ORIGIN) !== host(env.WEB_ORIGIN) && !host(env.ADMIN_ORIGIN).endsWith(`.${host(env.WEB_ORIGIN)}`)) throw new Error("ADMIN_ORIGIN must be a subdomain of WEB_ORIGIN, such as https://admin.example.com");
+// Anyone who opens the site gets an account, and the admin app gives them the team's. It must never leave this computer.
+if (env.AUTO_LOGIN && (isProd || host(env.WEB_ORIGIN) !== "localhost" || host(env.ADMIN_ORIGIN) !== "localhost")) throw new Error("AUTO_LOGIN only works in development, on localhost. Remove it.");
 if (env.WHATSAPP_TOKEN && !(env.WHATSAPP_PHONE_ID && env.WHATSAPP_APP_SECRET && env.WHATSAPP_VERIFY_TOKEN)) throw new Error("WhatsApp needs WHATSAPP_PHONE_ID, WHATSAPP_APP_SECRET and WHATSAPP_VERIFY_TOKEN too");
 if (env.RAZORPAY_KEY_ID && !(env.RAZORPAY_KEY_SECRET && env.RAZORPAY_WEBHOOK_SECRET.length)) throw new Error("Razorpay needs RAZORPAY_KEY_SECRET and RAZORPAY_WEBHOOK_SECRET too");
 if (env.RAZORPAYX_ACCOUNT && !env.RAZORPAY_KEY_ID) throw new Error("RAZORPAYX_ACCOUNT needs RAZORPAY_KEY_ID too");

@@ -4,6 +4,8 @@ import { config } from "../config";
 import { same } from "../crypto";
 import { pool } from "../db";
 import { HttpError } from "../errors";
+import { answerByPhone } from "../missing";
+import { sendWhatsappReply, whatsappReady } from "../whatsapp";
 /** Meta calls this with delivery results and replies. */
 export async function whatsappRoutes(app: FastifyInstance) {
   app.removeContentTypeParser("application/json");
@@ -22,6 +24,12 @@ export async function whatsappRoutes(app: FastifyInstance) {
         await pool.query("update deliveries set status = 'dead', last_error = $2 where external_id = $1", [s.id, String(s.errors?.[0]?.title ?? "failed").slice(0, 300)]);
       for (const m of v.messages ?? []) {
         const said = String(m.text?.body ?? m.button?.text ?? "").trim().toUpperCase();
+        // The signature proves Meta sent this, and Meta knows whose phone it came from.
+        const answer = /^order:(yes|no):([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/.exec(String(m.button?.payload ?? ""));
+        if (answer && m.from) {
+          const reply = await answerByPhone(`+${m.from}`, answer[2]!, answer[1] === "yes");
+          if (reply && whatsappReady) await sendWhatsappReply(`+${m.from}`, reply).catch((e) => req.log.warn(e, "whatsapp reply"));
+        }
         if (["STOP", "UNSUBSCRIBE"].includes(said) && m.from) await pool.query("update users set whatsapp_at = null where phone = $1", [`+${m.from}`]);
       }
     }

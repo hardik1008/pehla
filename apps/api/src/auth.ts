@@ -67,7 +67,10 @@ async function openSession(c: PoolClient, req: FastifyRequest, u: any, passkey: 
   return { user: toUser(u), token: t };
 }
 export async function signInWithCode(req: FastifyRequest, challengeId: string, code: string, whatsapp: boolean) {
-  const who = await checkCode(challengeId, code, "login", null);
+  return signInAs(req, await checkCode(challengeId, code, "login", null), whatsapp);
+}
+/** Only for someone who has already proved who they are, or for AUTO_LOGIN in development. */
+export async function signInAs(req: FastifyRequest, who: Identifier, whatsapp = false) {
   return tx(async (c) => {
     const ref = token(6), is = "email" in who ? await fromEmail(c, who.email) : null;
     const [u] = "email" in who
@@ -77,12 +80,14 @@ export async function signInWithCode(req: FastifyRequest, challengeId: string, c
     return openSession(c, req, u, false);
   });
 }
-const cookieName = isProd ? "__Host-sid" : "sid"; // The prefix stops subdomains from planting a cookie.
+// The prefix stops subdomains from planting a cookie. Browsers share cookies between ports, so on one computer
+// the admin app needs its own name, or signing in to it would sign you out of the shop.
+const cookieName = (req: FastifyRequest) => isProd ? "__Host-sid" : config.AUTO_LOGIN && req.headers["x-forwarded-host"] === new URL(config.ADMIN_ORIGIN).host ? "admin_sid" : "sid";
 const cookie = { path: "/", httpOnly: true, sameSite: "lax", secure: isProd } as const;
-export const setSession = (r: FastifyReply, t: string) => r.setCookie(cookieName, t, { ...cookie, maxAge: SESSION_DAYS * 86400 });
-export const clearSession = (r: FastifyReply) => r.clearCookie(cookieName, cookie);
+export const setSession = (r: FastifyReply, t: string) => r.setCookie(cookieName(r.request), t, { ...cookie, maxAge: SESSION_DAYS * 86400 });
+export const clearSession = (r: FastifyReply) => r.clearCookie(cookieName(r.request), cookie);
 const bearer = (req: FastifyRequest) => req.headers.authorization?.match(/^Bearer (.+)$/)?.[1];
-export const sessionToken = (req: FastifyRequest) => bearer(req) ?? req.cookies[cookieName];
+export const sessionToken = (req: FastifyRequest) => bearer(req) ?? req.cookies[cookieName(req)];
 
 export type Session = { id: string; user: User; confirmed: boolean; passkey: boolean };
 const seen = new WeakMap<FastifyRequest, Promise<Session | null>>();
@@ -126,7 +131,7 @@ export async function requireAdmin(req: FastifyRequest): Promise<User> {
 export async function requireAdminConfirmed(req: FastifyRequest): Promise<User> { await requireAdmin(req); return (await requireConfirmed(req)).user; }
 /** Cookie sessions only accept writes that come from our own site. */
 export function checkOrigin(req: FastifyRequest) {
-  if (["GET", "HEAD", "OPTIONS"].includes(req.method) || bearer(req) || !req.cookies[cookieName]) return;
+  if (["GET", "HEAD", "OPTIONS"].includes(req.method) || bearer(req) || !req.cookies[cookieName(req)]) return;
   // Admin actions only count from the admin app, so a flaw in the public site can't reach them.
   const fromAdmin = req.headers.origin === config.ADMIN_ORIGIN;
   if (!fromAdmin && (req.headers.origin !== config.WEB_ORIGIN || req.url.startsWith("/v1/admin"))) throw new HttpError(403, "bad_origin", "Request blocked.");

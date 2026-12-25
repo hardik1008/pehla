@@ -30,6 +30,8 @@ On a real phone, copy `apps/mobile/.env.example` to `.env` and use your computer
 
 Sign in as `student@campus.example`, `founder@campus.example` or `admin@campus.example`. In development the login code appears on screen.
 
+To skip signing in, set `AUTO_LOGIN=student@campus.example` in `apps/api/.env` and restart. The shop then opens as that person and the admin app as the first of `ADMIN_EMAILS`. To use another account, sign out and sign in; refreshing while signed out signs you back in. It only works on localhost and the server refuses to start with it in production. Leave it off for the `e2e` tests.
+
 ## Check it
 ```sh
 createdb -h localhost -U postgres pehla_test

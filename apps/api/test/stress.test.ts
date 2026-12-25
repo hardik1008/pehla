@@ -200,6 +200,45 @@ test("many first releases at once never jam", async () => {
   }
   await sound(); expect(await deadlocks() - before).toBe(0);
 }, 30_000);
+// An order can come due just after a release job has started. These hold the job at exact moments, to force what luck would need days for.
+const stuck = async (n: number) => { for (let i = 0; i < 25; i++) { if ((await q(pool, "select count(*) n from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'"))[0].n >= n) return; await new Promise((r) => setTimeout(r, 100)); } };
+async function lateArrivals(orders: (buyers: Me[]) => Me[]) {
+  await pool.query("update conversions set confirm_at = now() + interval '9 days' where status = 'pending'");
+  const before = await deadlocks(), [decoy, ...buyers] = await Promise.all([login(), login(), login()]);
+  buyers.sort((a, b) => (a.user.id < b.user.id ? -1 : 1));
+  const list = [decoy!, ...orders(buyers)], tag = randomUUID().slice(0, 8), ids: string[] = [];
+  for (const [i, me] of list.entries()) { await api("/v1/orders", { clickId: await visit(me), orderId: `${tag}-${i}`, amountPaise: 500_00 }); ids.push((await q(pool, "select id from conversions where external_id = $1", [`${tag}-${i}`]))[0].id); }
+  const due = (from: number, to: number) => pool.query("update conversions v set confirm_at = now() - interval '1 hour' + x.n * interval '1 minute' from unnest($1::uuid[]) with ordinality x(id, n) where v.id = x.id", [ids.slice(from, to)]);
+  const wallet = await pool.connect(), journal = await pool.connect();
+  try {
+    await wallet.query("begin"); await wallet.query("insert into accounts (kind, owner_id) values ('user_available', $1)", [decoy!.user.id]);
+    await due(0, 1); const first = confirmDue(); await stuck(1); // the job has looked for missing wallets, and waits for this one
+    return { ids, before, due, first, wallet, journal, sum: async () => {
+      while (await confirmDue());
+      expect(await q(pool, "select distinct status from conversions where id = any($1::uuid[])", [ids])).toEqual([{ status: "confirmed" }]);
+      for (const me of new Set(list)) expect((await me.call("GET", "/v1/wallet")).json()).toMatchObject({ pendingPaise: 0, availablePaise: 50_00 * list.filter((x) => x === me).length });
+      await sound(); expect(await deadlocks() - before).toBe(0);
+    } };
+  } catch (e) { wallet.release(true); journal.release(true); throw e; }
+}
+test("two release jobs making the same new wallets never jam", async () => {
+  const t = await lateArrivals(([low, high]) => [high!, low!]);
+  try {
+    await t.journal.query("begin"); await t.journal.query("insert into journals (ref) values ($1)", [`confirm:${t.ids[2]}`]);
+    await t.due(1, 3); await t.wallet.query("commit"); await stuck(1); // stopped between the two people
+    const second = confirmDue(); await stuck(2); await t.journal.query("rollback"); await Promise.all([t.first, second]);
+  } finally { t.wallet.release(); t.journal.release(); }
+  await t.sum();
+});
+test("two release jobs paying the same person never jam", async () => {
+  const t = await lateArrivals(([a]) => [a!, a!]);
+  try {
+    await t.journal.query("begin"); await t.journal.query("insert into journals (ref) values ($1)", [`confirm:${t.ids[1]}`]);
+    await t.due(1, 2); await t.wallet.query("commit"); await stuck(1);
+    await t.due(2, 3); const second = confirmDue(); await stuck(2); await t.journal.query("rollback"); await Promise.all([t.first, second]);
+  } finally { t.wallet.release(); t.journal.release(); }
+  await t.sum();
+});
 test("money chaos: thousands of clashing actions, and every paisa still adds up", async () => {
   const shops = [s, await open("api", 300_00), await open("api", 5_000_00)], people = await Promise.all(Array.from({ length: 40 }, () => login()));
   for (const x of shops) { const at = (m: number) => new Date(Date.now() + m * 60_000).toISOString(); const d = (await x.founder.call("POST", "/v1/studio/drops", { offerId: x.offerId, bps: 4000, slots: 8, startsAt: at(0), endsAt: at(600) })).json().id; await admin.call("POST", `/v1/admin/drops/${d}/status`, { status: "approved" }); (x as any).drop = d; }

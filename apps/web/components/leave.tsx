@@ -8,7 +8,7 @@ export function Leave({ name, visit, close }: { name: string; visit: Visit; clos
   // Pressing Back from the store can bring this page back exactly as it was left.
   useEffect(() => { const back = (e: PageTransitionEvent) => { if (e.persisted) close(); }; addEventListener("pageshow", back); return () => removeEventListener("pageshow", back); }, [close]);
   return <dialog ref={box} aria-labelledby="leave-title" onCancel={close}><div className="leave"><h2 id="leave-title">{visit.code ? "Give them this code" : `Taking you to ${name}`}</h2>
-    {visit.code ? <><p className="visitcode">{visit.code}</p><p>{name} sells on {chat}. They need your code to report the order, or your cashback won’t show up.</p><button className="btn ghost" onClick={() => navigator.clipboard.writeText(visit.code!).then(() => setCopied(true), () => {})}>{copied ? "Copied" : "Copy code"}</button></>
+    {visit.code ? <><p className="visitcode">{visit.code}</p><p>{name} sells on {chat}. Send them your code when you order. After you pay, open your wallet and tell us the amount, so your cashback doesn’t depend on them remembering.</p><button className="btn ghost" onClick={() => navigator.clipboard.writeText(visit.code!).then(() => setCopied(true), () => {})}>{copied ? "Copied" : "Copy code"}</button></>
       : <p>Buy on the page that opens, without switching browsers. If your order isn’t in your wallet by tomorrow, tell us there. The store has 72 hours to answer, or we approve it.</p>}
     <a className="btn big" href={visit.url} rel="noopener">{visit.code ? `Open ${chat}` : "Go now"}</a><button className="link" onClick={close}>Stay here</button></div></dialog>;
 }

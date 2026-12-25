@@ -11,7 +11,8 @@ import { isPublicIp, safeFetch } from "../src/connect/safe-fetch";
 import { signBody } from "../src/crypto";
 import { pool, q } from "../src/db";
 import { migrate } from "../src/migrate";
-import { settleOverdue } from "../src/missing";
+import { deliverWhatsapp } from "../src/events";
+import { askChatBuyers, settleOverdue } from "../src/missing";
 import { confirmDue } from "../src/rewards";
 import { clearFeedCache } from "../src/feed-cache";
 
@@ -237,6 +238,57 @@ test("someone who keeps winning by silence gets a person looking", async () => {
   for (let i = 0; i < 4; i++) { await report(me, clickIn((await shop(me)).url), `F${i}`); await late(); await settleOverdue(); }
   expect(await q(pool, "select status, count(*) n from missing_orders where user_id = $1 group by 1 order by 1", [me.user.id])).toEqual([{ status: "approved", n: 3 }, { status: "escalated", n: 1 }]);
   await Promise.all(Array.from({ length: 6 }, async (_, i) => report(me, clickIn((await shop(me)).url), `G${i}`))); expect((await q(pool, "select count(*) n from missing_orders where user_id = $1 and status in ('open','escalated')", [me.user.id]))[0].n).toBe(3);
+});
+
+// ---------- Chat orders, confirmed by both sides ----------
+async function chatShop() { await connect("manual", { settings: { channel: "whatsapp", handle: "98765 43210" } }); await founder.call("POST", "/v1/studio/orders", { code: (await testLink()).code, amountPaise: 100 }); await goLive(); }
+const visitChat = async (me: Me) => { const { code } = await shop(me), [k] = await q(pool, "select id from clicks where code = $1", [code]); return { code: code as string, click: k.id as string }; };
+const paidChat = (me: Me, clickId: string, amountPaise = 500_00, extra: object = {}) => me.call("POST", "/v1/missing", { clickId, amountPaise, ...extra });
+const claimOf = async (click: string) => (await q(pool, "select id, status, auto, reason from missing_orders where click_id = $1 order by created_at desc limit 1", [click]))[0];
+const typeIn = (code: string, amountPaise: number) => founder.call("POST", "/v1/studio/orders", { code, amountPaise });
+test("chat order: the shopper says what they paid, the seller says yes, and it pays once and can be returned", async () => {
+  await chatShop(); const me = await login(), v = await visitChat(me);
+  expect((await me.call("GET", "/v1/visits")).json().visits).toMatchObject([{ clickId: v.click, code: v.code }]);
+  expect((await paidChat(await login(), v.click)).statusCode).toBe(404);
+  expect((await paidChat(me, v.click, 500_00, { paymentRef: "412345678901", orderRef: "made up" })).statusCode).toBe(200); expect((await paidChat(me, v.click)).json().code).toBe("reported");
+  expect((await founder.call("GET", "/v1/studio/orders")).json().missing).toMatchObject([{ orderRef: v.code, chat: true, paymentRef: "412345678901", amountPaise: 500_00 }]); expect(await pending(me)).toBe(0);
+  const { id } = await claimOf(v.click), yes = () => founder.call("POST", `/v1/studio/missing/${id}`, { approve: true });
+  const rs = await Promise.all([yes(), yes(), typeIn(v.code, 500_00), yes(), typeIn(v.code, 500_00)]); expect(rs.every((r) => r.statusCode < 500)).toBe(true);
+  expect(await pending(me)).toBe(50_00); expect(await claimOf(v.click)).toMatchObject({ status: "approved", auto: false }); expect((await paidChat(me, v.click)).json().code).toBe("tracked");
+  const { orders } = (await founder.call("GET", "/v1/studio/orders")).json(); expect(orders).toMatchObject([{ orderRef: v.code, source: "manual" }]);
+  await founder.call("POST", `/v1/studio/orders/${orders[0].id}/cancel`, {}); expect(await pending(me)).toBe(0); expect((await paidChat(me, v.click)).json().code).toBe("returned"); await ledgerIsSound();
+});
+test("chat order: a silent seller is taken as yes, and a no goes to our team, not round again", async () => {
+  await chatShop(); const me = await login(), a = await visitChat(me); await paidChat(me, a.click); await settleOverdue(); expect(await pending(me)).toBe(0);
+  await late(); await Promise.all([settleOverdue(), settleOverdue()]); expect(await pending(me)).toBe(50_00); expect(await claimOf(a.click)).toMatchObject({ status: "approved", auto: true });
+  await typeIn(a.code, 500_00); expect(await pending(me)).toBe(50_00); // the seller catches up later
+  const b = await visitChat(me); await paidChat(me, b.click, 900_00); const { id } = await claimOf(b.click);
+  await founder.call("POST", `/v1/studio/missing/${id}`, { approve: false, reason: "No payment from them." });
+  expect((await paidChat(me, b.click, 900_00)).json().code).toBe("answered"); expect((await me.call("GET", "/v1/visits")).json().visits.map((x: any) => x.clickId)).not.toContain(b.click);
+  await me.call("POST", `/v1/missing/${id}/escalate`, {}); await admin.call("POST", `/v1/admin/missing/${id}`, { approve: true }); expect(await pending(me)).toBe(140_00); await ledgerIsSound();
+});
+test("chat order: a seller can't settle it with a tiny amount, and one purchase under two codes gets a person", async () => {
+  await chatShop(); const me = await login(), a = await visitChat(me); await paidChat(me, a.click, 500_00);
+  expect((await typeIn(a.code, 1_00)).json().code).toBe("amount_differs"); expect((await claimOf(a.click)).status).toBe("open"); expect(await pending(me)).toBe(0);
+  expect((await typeIn(a.code, 450_00)).statusCode).toBe(200); expect(await pending(me)).toBe(45_00); expect((await claimOf(a.click)).status).toBe("approved"); // without delivery
+  const b = await visitChat(me); await paidChat(me, b.click, 480_00); await late(); await settleOverdue(); expect((await claimOf(b.click)).status).toBe("escalated"); expect(await pending(me)).toBe(45_00);
+  const c = await visitChat(me); await typeIn(c.code, 1_00); const r = (await paidChat(me, c.click, 700_00)).json(); expect(r.code).toBe("amount_differs"); expect(r.message).toContain("₹1"); await ledgerIsSound();
+});
+test("chat order: the seller's WhatsApp button counts only from their own phone, and only once", async () => {
+  await chatShop(); await pool.query("update deliveries set status = 'done' where consumer = 'whatsapp'"); await pool.query("update users set phone = '+919811111111', whatsapp_at = now() where id = $1", [founder.user.id]);
+  const me = await login(), v = await visitChat(me), sent: any[] = []; await paidChat(me, v.click); const { id } = await claimOf(v.click);
+  await pool.query("update deliveries set next_at = now() where consumer = 'whatsapp' and status = 'waiting'"); await deliverWhatsapp(async (...x: any[]) => { sent.push(x); return "wamid.c"; }); expect(sent).toMatchObject([["+919811111111", "order.claimed", { code: v.code, id }]]);
+  const press = (from: string, payload: string, secret = "wa-secret") => { const body = JSON.stringify({ entry: [{ changes: [{ value: { messages: [{ from, type: "button", button: { payload, text: "x" } }] } }] }] }); return app.inject({ method: "POST", url: "/v1/whatsapp/webhook", payload: body, headers: { "content-type": "application/json", "x-hub-signature-256": `sha256=${createHmac("sha256", secret).update(body).digest("hex")}` } }); };
+  expect((await press("919811111111", `order:yes:${id}`, "guess")).statusCode).toBe(401); await press("919822222222", `order:yes:${id}`); await press("919811111111", "order:yes:------------------------------------"); expect(await pending(me)).toBe(0);
+  for (const r of await Promise.all([1, 2, 3].map(() => press("919811111111", `order:yes:${id}`)))) expect(r.statusCode).toBe(200);
+  await press("919811111111", `order:no:${id}`); expect(await pending(me)).toBe(50_00); expect((await claimOf(v.click)).status).toBe("approved"); await ledgerIsSound();
+});
+test("chat order: we ask the shopper once the next day, unless it's already sorted", async () => {
+  await chatShop(); while (await askChatBuyers()); const asked = async (m: Me) => (await q(pool, "select count(*) n from events where type = 'chat.ask' and user_id = $1", [m.user.id]))[0].n;
+  const a = await login(), b = await login(), c = await login(), old = await visitChat(a), last = await visitChat(a), told = await visitChat(b); await visitChat(c); await paidChat(b, told.click);
+  await askChatBuyers(); expect(await asked(a)).toBe(0); // too soon
+  await pool.query("update clicks set created_at = created_at - interval '1 day' where id = any($1)", [[old.click, last.click, told.click]]);
+  await Promise.all([askChatBuyers(), askChatBuyers()]); while (await askChatBuyers()); expect([await asked(a), await asked(b), await asked(c)]).toEqual([1, 0, 0]);
 });
 
 // ---------- Customers, reviews, photos, leaving ----------

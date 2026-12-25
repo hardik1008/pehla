@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
+import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { createHmac } from "node:crypto";
 import type { FastifyInstance } from "fastify";
 import { buildApp } from "../src/app";
@@ -416,6 +416,25 @@ test("cookies refuse writes from other sites, or from nowhere", async () => {
   expect((await out({ origin: "https://evil.example" })).statusCode).toBe(403);
   expect((await out({})).statusCode).toBe(403);
   expect((await out({ origin: "http://localhost:3000" })).statusCode).toBe(200);
+});
+test("auto sign-in opens each app as its own person, side by side, and only for our own pages", async () => {
+  const shop = "http://localhost:3000", desk = "http://localhost:3001";
+  const enter = (headers: object) => app.inject({ method: "POST", url: "/dev/login", payload: {}, headers: headers as any });
+  const a = await enter({ origin: shop, "x-forwarded-host": "localhost:3000" }), b = await enter({ origin: desk, "x-forwarded-host": "localhost:3001" });
+  expect(a.json().user).toMatchObject({ email: "student@campus.example", role: "user" });
+  expect(b.json().user).toMatchObject({ email: "admin@campus.example", role: "admin" });
+  // One browser holds both cookies, and each app sees only its own.
+  const cookies = Object.fromEntries([...a.cookies, ...b.cookies].map((c) => [c.name, c.value])), as = (host: string, url: string) => app.inject({ url, cookies, headers: { "x-forwarded-host": host } });
+  expect((await as("localhost:3000", "/v1/me")).json()).toMatchObject({ autoLogin: true, user: { email: "student@campus.example" } });
+  expect((await as("localhost:3001", "/v1/me")).json().user.email).toBe("admin@campus.example");
+  expect((await as("localhost:3001", "/v1/admin/queue")).statusCode).toBe(200);
+  expect((await as("localhost:3000", "/v1/admin/queue")).statusCode).toBe(403);
+  for (const h of [{}, { origin: "https://evil.example" }, { origin: "http://192.168.1.5:3001" }]) expect((await enter(h)).statusCode).toBe(403);
+});
+test("the server won't start with auto sign-in in production or on a public address", async () => {
+  const start = async (env: Record<string, string>) => { vi.resetModules(); for (const [k, v] of Object.entries(env)) vi.stubEnv(k, v); try { return await import("../src/config"); } finally { vi.unstubAllEnvs(); vi.resetModules(); } };
+  await expect(start({ NODE_ENV: "production", APP_KEY: Buffer.alloc(32, 1).toString("base64"), SMTP_URL: "smtp://localhost" })).rejects.toThrow("AUTO_LOGIN");
+  await expect(start({ NODE_ENV: "development", WEB_ORIGIN: "https://pehla.example", ADMIN_ORIGIN: "https://admin.pehla.example" })).rejects.toThrow("AUTO_LOGIN");
 });
 test("an admin with a passkey can't get in with only a code", async () => {
   const boss = await loginAs({ email: "admin@campus.example" }, "9.2.2.2");

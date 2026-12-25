@@ -67,7 +67,7 @@ export async function connectRoutes(app: FastifyInstance) {
     const [orders, missing] = await Promise.all([
       q(pool, `select v.id, v.external_id "orderRef", v.amount_paise "amountPaise", v.refunded_paise "refundedPaise", v.cashback_paise + v.sharer_paise + v.platform_paise as "costPaise", v.status, v.source, v.created_at "createdAt", v.confirm_at "confirmAt", c.number
         from conversions v left join customers c on c.brand_id = v.brand_id and c.user_id = v.user_id where v.brand_id = $1 order by v.created_at desc limit 50`, [b.id]),
-      q(pool, `select m.id, m.order_ref "orderRef", m.amount_paise "amountPaise", m.status, m.decide_by "decideBy", m.created_at "createdAt", k.created_at "clickedAt" from missing_orders m join clicks k on k.id = m.click_id where m.brand_id = $1 and m.status = 'open' order by m.decide_by limit 50`, [b.id])]);
+      q(pool, `select m.id, m.order_ref "orderRef", m.amount_paise "amountPaise", m.status, m.decide_by "decideBy", m.created_at "createdAt", k.created_at "clickedAt", k.code is not null chat, m.payment_ref "paymentRef" from missing_orders m join clicks k on k.id = m.click_id where m.brand_id = $1 and m.status = 'open' order by m.decide_by limit 50`, [b.id])]);
     return { orders, missing };
   });
   app.post("/v1/studio/orders/:id/cancel", async (req) => {

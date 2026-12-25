@@ -1,4 +1,4 @@
-import { splitOrder } from "@pehla/shared";
+import { inr, splitOrder } from "@pehla/shared";
 import { config } from "./config";
 import type { PoolClient } from "pg";
 import { q, tx, pool, type Db } from "./db";
@@ -58,7 +58,10 @@ export async function recordOrder(brandId: string, input: { clickId: string; ord
     if (!k) throw notFound("Unknown click id for this brand.");
     // Taken first, so nobody can report this visit's order as missing while we are recording it.
     await lockVisit(c, k.id);
-    const reports = (await q(c, "select id from missing_orders where click_id = $1 and status in ('open','escalated') for update", [k.id])).map((m) => m.id);
+    const waiting = await q(c, "select id, amount_paise from missing_orders where click_id = $1 and status in ('open','escalated') for update", [k.id]), reports = waiting.map((m) => m.id);
+    // A chat seller types the amount themselves. Typing a much smaller one mustn't quietly settle what the customer says they paid.
+    const said = how.source === "manual" && waiting.find((m) => input.amountPaise < m.amount_paise * 0.7);
+    if (said) throw conflict("amount_differs", `Your customer says they paid ${inr(said.amount_paise)}. If that’s wrong, answer No to their order and say why.`);
     await lockOrder(c, brandId, input.orderId);
     const existing = async () => {
       const [old] = await q(c, "select id, status, amount_paise, click_id from conversions where brand_id = $1 and external_id = $2", [brandId, input.orderId]);
@@ -194,17 +197,16 @@ export async function reverseOrder(brandId: string, orderId: string, how: Return
 
 /** Releases cashback whose return window has passed. Many workers can run this at once. */
 export async function confirmDue(limit = 200): Promise<number> {
-  // Someone's first release needs a new account. Made beforehand, so the batch below can lock every wallet at once.
-  await pool.query(`insert into accounts (kind, owner_id) select distinct 'user_available', o from conversions v cross join lateral unnest(array[v.user_id, v.sharer_id]) o
-    where v.status = 'pending' and v.confirm_at <= now() and o is not null and not exists (select 1 from accounts a where a.kind = 'user_available' and a.owner_id = o) order by 2 on conflict do nothing`);
   return tx(async (c) => {
     // A brand that is in debt must top up before its cashback is released: we never pay out money we haven't received.
     const due = await q(c, `
       select v.*, b.name from conversions v join brands b on b.id = v.brand_id join accounts a on a.kind = 'brand_funds' and a.owner_id = v.brand_id
       where v.status = 'pending' and v.confirm_at <= now() and a.balance_paise >= 0
       order by v.confirm_at limit $1 for update of v skip locked`, [limit]);
-    // Lock every wallet up front in one order, so concurrent batches can't deadlock.
+    // Concurrent batches can't deadlock if each takes everything it needs up front, in one order: new wallets, then all wallets.
+    // This must come after picking the orders. One that came due in between would have its wallet made or locked too late.
     const owners = [...new Set(due.flatMap((v) => [v.user_id, v.sharer_id]).filter(Boolean))];
+    await c.query("insert into accounts (kind, owner_id) select 'user_available', o from unnest($1::uuid[]) o where not exists (select 1 from accounts a where a.kind = 'user_available' and a.owner_id = o) order by o on conflict do nothing", [owners]);
     await c.query("select 1 from accounts where owner_id = any($1::uuid[]) and kind in ('user_pending','user_available') order by kind, owner_id for update", [owners]);
     for (const v of due) {
       await post(c, `confirm:${v.id}`, [

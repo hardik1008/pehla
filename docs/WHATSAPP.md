@@ -7,6 +7,8 @@ People sign up with a mobile number, get their code on WhatsApp, and can agree t
 3. Set `WEB_ORIGIN` to the live site, then run `pnpm --filter @pehla/api whatsapp-templates`. Meta must approve each template before it can be sent.
 4. Point the app's webhook at `https://<api>/v1/whatsapp/webhook` with the same verify token, and subscribe to `messages`.
 
+Sellers who sell in chats get "Did you get this order?" with Yes and No buttons (`order_claimed`). Their answer comes back through the webhook in step 4 and counts only from the phone number on the startup's account.
+
 Meta charges per message. Updates go only to people who ticked the box, stop when they reply STOP, and follow the same topic switches and quiet hours as push. Check the current Graph API version before launch (`WHATSAPP_VERSION`).
 
 # How sign-in is protected

@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { Security } from "@pehla/shared";
 import { z } from "zod";
 import * as auth from "../auth";
+import { config } from "../config";
 import { sha256 } from "../crypto";
 import { pool, q } from "../db";
 import { bad, HttpError } from "../errors";
@@ -27,7 +28,7 @@ export async function accountRoutes(app: FastifyInstance) {
   };
   app.addHook("onRequest", async (_req, reply) => { reply.header("cache-control", "no-store"); });
 
-  app.get("/v1/me", async (req) => ({ user: await auth.currentUser(req), phoneLogin: auth.phoneLoginOn }));
+  app.get("/v1/me", async (req) => ({ user: await auth.currentUser(req), phoneLogin: auth.phoneLoginOn, autoLogin: !!config.AUTO_LOGIN }));
   app.post("/v1/auth/code", async (req) => { await guard(req); return auth.sendCode(Who.parse(req.body), "login"); });
   app.post("/v1/auth/verify", async (req, reply) => {
     await guard(req);

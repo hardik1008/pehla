@@ -20,6 +20,8 @@ export type EventMap = {
   "brand.back": { brand: string };
   "missing.reported": Money & { order: string };
   "missing.declined": { brand: string; why: string; final: boolean };
+  "order.claimed": Money & { code: string; id: string };
+  "chat.ask": { brand: string };
   "drop.new": { brand: string; slug: string; bps: number; slots: number; startsAt: string };
   "push.test": Record<string, never>;
   "security.login": { device: string };
@@ -29,7 +31,7 @@ export type EventMap = {
 export type EventType = keyof EventMap;
 const TOPIC: Record<EventType, PushTopic | null> = {
   "cashback.tracked": "cashback", "cashback.unlocked": "cashback", "cashback.reversed": "cashback", "payout.paid": "payouts", "payout.failed": "payouts",
-  "brand.first_order": "selling", "brand.low_funds": "selling", "drop.soon": "drops", "drop.new": "drops", "cashback.reduced": "cashback", "brand.hidden": "selling", "brand.back": "selling", "brand.topped_up": "selling", "missing.reported": "selling", "missing.declined": "cashback", "push.test": null, "security.login": null, "security.changed": null,
+  "brand.first_order": "selling", "brand.low_funds": "selling", "drop.soon": "drops", "drop.new": "drops", "cashback.reduced": "cashback", "brand.hidden": "selling", "brand.back": "selling", "brand.topped_up": "selling", "missing.reported": "selling", "missing.declined": "cashback", "order.claimed": "selling", "chat.ask": "cashback", "push.test": null, "security.login": null, "security.changed": null,
 };
 // These can't wait for morning: a drop is about to start, or money didn't arrive.
 const URGENT = new Set<EventType>(["drop.soon", "payout.failed", "push.test", "security.login", "security.changed", "brand.hidden"]);
@@ -39,7 +41,7 @@ export function pushTime(type: EventType, now = new Date()): Date {
   if (URGENT.has(type) || (h >= 8 && h < 22)) return now;
   return new Date(Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth(), ist.getUTCDate() + (h >= 22 ? 1 : 0), 8) - 330 * 60_000);
 }
-const EMAILED = new Set<EventType>(["brand.topped_up", "cashback.unlocked", "payout.paid", "payout.failed", "brand.first_order", "brand.low_funds", "drop.soon", "security.login", "security.changed", "brand.hidden", "missing.reported", "missing.declined"]);
+const EMAILED = new Set<EventType>(["brand.topped_up", "cashback.unlocked", "payout.paid", "payout.failed", "brand.first_order", "brand.low_funds", "drop.soon", "security.login", "security.changed", "brand.hidden", "missing.reported", "missing.declined", "order.claimed"]);
 const time = (iso: string, o: Intl.DateTimeFormatOptions) => new Date(iso).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", ...o });
 
 const COPY: { [K in EventType]: (d: EventMap[K]) => { title: string; body: string; href: string } } = {
@@ -52,6 +54,8 @@ const COPY: { [K in EventType]: (d: EventMap[K]) => { title: string; body: strin
   "brand.topped_up": (d) => ({ title: `${inr(d.paise)} added to ${d.brand}`, body: "Your payment arrived and is ready to use.", href: "/studio" }),
   "missing.reported": (d) => ({ title: "A shopper’s order is missing", body: `They say they spent ${inr(d.paise)} at ${d.brand}, order ${d.order}. Answer within 72 hours, or we’ll approve it.`, href: "/studio" }),
   "missing.declined": (d) => ({ title: `${d.brand} order not approved`, body: d.final ? `Our team checked. ${d.why}` : `They said: ${d.why} If that’s wrong, ask us to look at it.`, href: "/wallet" }),
+  "order.claimed": (d) => ({ title: `Did you get an order for ${inr(d.paise)}?`, body: `A customer with code ${d.code} says they paid ${d.brand}. Answer yes or no within 72 hours, or we’ll approve it.`, href: "/studio" }),
+  "chat.ask": (d) => ({ title: `Did you buy from ${d.brand}?`, body: "If you did, tell us what you paid to get your cashback. If not, there’s nothing to do.", href: "/wallet" }),
   "drop.new": (d) => ({ title: `${d.brand} has a drop coming`, body: `${pct(d.bps)} back for the first ${d.slots} buyers, on ${time(d.startsAt, { day: "numeric", month: "long", hour: "numeric", minute: "2-digit" })}.`, href: `/b/${d.slug}` }),
   "payout.paid": (d) => ({ title: `${inr(d.paise)} sent to your UPI`, body: `We paid ${d.upi}.`, href: "/wallet" }),
   "payout.failed": (d) => ({ title: "Your withdrawal didn’t go through", body: `${inr(d.paise)} is back in your wallet. Check that ${d.upi} is right and try again.`, href: "/wallet" }),

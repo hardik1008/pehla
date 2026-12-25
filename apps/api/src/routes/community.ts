@@ -44,15 +44,15 @@ export async function communityRoutes(app: FastifyInstance) {
   app.get("/v1/visits", async (req) => {
     const u = await requireUser(req);
     const [visits, reports] = await Promise.all([
-      q(pool, `select * from (select distinct on (k.brand_id) k.id "clickId", b.name "brandName", b.slug "brandSlug", k.created_at at from clicks k join brands b on b.id = k.brand_id
+      q(pool, `select * from (select distinct on (k.brand_id) k.id "clickId", b.name "brandName", b.slug "brandSlug", k.code, k.created_at at from clicks k join brands b on b.id = k.brand_id
         where k.user_id = $1 and not k.is_test and k.user_bps > 0 and k.created_at > now() - interval '30 days'
-          and not exists (select 1 from conversions v where v.click_id = k.id) and not exists (select 1 from missing_orders m where m.click_id = k.id and m.status in ('open','escalated')) order by k.brand_id, k.created_at desc) x order by at desc limit 20`, [u.id]),
+          and not exists (select 1 from conversions v where v.click_id = k.id) and not exists (select 1 from missing_orders m where m.click_id = k.id and (k.code is not null or m.status in ('open','escalated'))) order by k.brand_id, k.created_at desc) x order by at desc limit 20`, [u.id]),
       q(pool, `select m.id, b.name "brandName", m.order_ref "orderRef", m.amount_paise "amountPaise", m.status, m.auto, m.reason, m.decide_by "decideBy", m.created_at "createdAt" from missing_orders m join brands b on b.id = m.brand_id where m.user_id = $1 order by m.created_at desc limit 20`, [u.id])]);
     return { visits, reports };
   });
   app.post("/v1/missing", async (req) => {
     const u = await requireUser(req);
-    return reportMissing(u.id, z.object({ clickId: z.uuid(), orderRef: z.string().trim().min(1, "Enter the order number.").max(100), amountPaise: z.number().int().positive("Enter what you paid.").max(1e9) }).parse(req.body));
+    return reportMissing(u.id, z.object({ clickId: z.uuid(), orderRef: z.string().trim().min(1, "Enter the order number.").max(100).optional(), amountPaise: z.number().int().positive("Enter what you paid.").max(1e9), paymentRef: z.string().trim().max(40, "That reference is too long.").optional() }).parse(req.body));
   });
   app.post("/v1/missing/:id/escalate", async (req) => { await escalateMissing((await requireUser(req)).id, Id.parse(req.params).id); return { ok: true }; });
 
@@ -71,7 +71,7 @@ export async function communityRoutes(app: FastifyInstance) {
       list("select amount_paise / 100.0 rupees, upi, status, created_at at from payouts where user_id = $1 order by created_at desc"),
       list("select b.name store, r.rating, r.body, r.created_at at from reviews r join brands b on b.id = r.brand_id where r.user_id = $1"),
       list("select b.name store from saves s join brands b on b.id = s.brand_id where s.user_id = $1"),
-      list("select b.name store, m.order_ref order_number, m.amount_paise / 100.0 rupees, m.status, m.created_at at from missing_orders m join brands b on b.id = m.brand_id where m.user_id = $1"),
+      list("select b.name store, m.order_ref order_number, m.amount_paise / 100.0 rupees, m.payment_ref payment_reference, m.status, m.created_at at from missing_orders m join brands b on b.id = m.brand_id where m.user_id = $1"),
       list("select label device, created_at signed_in, seen_at last_seen from sessions where user_id = $1")]);
     return { account, visits, orders, withdrawals, reviews, saved, missing_orders: missing, devices };
   });
@@ -79,6 +79,7 @@ export async function communityRoutes(app: FastifyInstance) {
     const { user: u } = await requireConfirmed(req), { lose } = z.object({ lose: z.number().int().min(0) }).parse(req.body);
     await tx(async (c) => {
       await c.query("update missing_orders set status = 'closed', reason = 'Account deleted' where user_id = $1 and status in ('open','escalated')", [u.id]);
+      await c.query("update missing_orders set payment_ref = null where user_id = $1 and payment_ref is not null", [u.id]);
       const accounts = await q(c, "select balance_paise b from accounts where owner_id = $1 and kind in ('user_pending','user_available') order by kind for update", [u.id]);
       if ((await q(c, "select 1 from brands where owner_id = $1", [u.id])).length) throw conflict("has_startup", "You have a startup on Pehla. Contact us and we’ll close both together.");
       if ((await q(c, "select 1 from payouts where user_id = $1 and status = 'requested'", [u.id])).length) throw conflict("payout_waiting", "A withdrawal is still on its way. Delete your account once it arrives.");

@@ -41,7 +41,7 @@ try {
     const db = pg.getPgClient(); await db.connect(); await db.query("create database pehla"); await db.end(); console.log("Adding sample startups and orders...");
     if (spawnSync(...args(["--filter", "@pehla/api", "seed"])).status !== 0) throw new Error("The sample data could not be added.");
     writeFileSync(ready, "");
-  }
+  } else if (spawnSync(...args(["--filter", "@pehla/api", "migrate"])).status !== 0) throw new Error("The database could not be updated to this version.");
 } catch (e) { console.error(said); console.error(e ?? "The database did not start."); console.error("\nPehla could not start. Copy the lines above and send them to whoever is helping you."); await end(1); }
 // In a group of their own on Mac and Linux, so stopping reaches every part.
 const [cmd, list, opts] = args(["--parallel", "--filter", "@pehla/api", "--filter", "@pehla/web", "--filter", "@pehla/admin", "dev"]);
