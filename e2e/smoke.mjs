@@ -38,7 +38,7 @@ await f.page.getByRole("button", { name: "New offer" }).click(); await f.page.ge
 await f.shot("offer-form", true); await f.page.getByRole("button", { name: "Send for review" }).click(); await f.page.getByText(/In review/).first().waitFor();
 
 const a = await open(1280, 860);
-await a.page.goto(`${base}/login?next=/admin`); await a.login("admin@campus.example"); await a.page.getByText("Festival cashback").waitFor(); await a.shot("admin", true);
+await a.page.goto(`${base}/login?next=/admin`); await a.login("admin@campus.example"); await a.page.getByText("Festival cashback").first().waitFor(); await a.shot("admin", true);
 
 const m = await open(390, 844);
 await m.page.goto(base); await m.shot("m-home", true); await m.page.goto(`${base}/b/tapri-labs`); await m.shot("m-brand", true);
