@@ -31,6 +31,7 @@ export default function Account() {
     <h2>Where you’re signed in</h2><ul className="rows">{s.sessions.map((x) => <li key={x.id}><div><b>{x.label}</b><span>{x.current ? "This device" : `Last used ${day(x.seenAt)}`}</span></div>{!x.current && <button className="btn small ghost" disabled={busy} onClick={() => run(() => api.revokeSession(x.id), `${x.label} is signed out.`)}>Sign out</button>}</li>)}</ul>
     <div className="acts">{s.sessions.length > 1 && <button className="btn ghost" disabled={busy} onClick={() => run(() => api.revokeSession(null), "Every other device is signed out.")}>Sign out everywhere else</button>}
       <button className="btn" onClick={async () => { await disablePush().catch(() => {}); await api.logout().catch(() => {}); setUser(null); }}>Sign out</button></div>
+    <h2>Your data</h2><p>Download everything we hold about you: orders, visits, withdrawals and reviews.</p><button className="btn ghost" disabled={busy} onClick={() => run(async () => { const url = URL.createObjectURL(new Blob([JSON.stringify(await api.exportData(), null, 2)], { type: "application/json" })), a = document.createElement("a"); a.href = url; a.download = "my-pehla-data.json"; a.click(); setTimeout(() => URL.revokeObjectURL(url), 5000); }, "Your file is downloading.")}>Download my data</button>
     <h2>Delete your account</h2><p>This removes your name, contact details and history. <Link href="/delete-account">Delete your account</Link></p></div></section>;
 }
 function Add({ kind, close }: { kind: "phone" | "email"; close: () => void }) {

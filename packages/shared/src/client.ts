@@ -1,4 +1,4 @@
-import type { AdminPerson, AdminQueue, AdminReview, AuditEntry, Backed, BrandPage, Business, Connection, ConnectMethod, Drops, MyDrops, Notifications, Offer, Page, PushSettings, PushTopic, Security, Studio, StudioOrders, Traction, Visits, User, Wallet } from "./types";
+import type { AdminCampus, AdminPerson, AdminQueue, AdminReview, AuditEntry, Backed, BrandPage, Business, Campus, Connection, ConnectMethod, Drops, Growth, MyDrops, Notifications, Offer, Page, PushSettings, PushTopic, Security, Studio, StudioOrders, Topup, Traction, Visits, User, Wallet } from "./types";
 
 export class ApiError extends Error {
   constructor(public status: number, public code: string, message: string) { super(message); }
@@ -62,7 +62,19 @@ export function createClient({ baseUrl, headers, fetch: f = fetch }: Options) {
     addPasskey: (challengeId: string, response: unknown) => call("POST", "/v1/account/passkeys", { challengeId, response }),
     removePasskey: (id: string) => call("POST", "/v1/account/passkeys/remove", { id }),
     revokeSession: (id: string | null) => call("POST", "/v1/account/sessions/revoke", { id }),
-    offers: (p: { q?: string; category?: string; cursor?: string; sort?: string } = {}) => call<Page<Offer>>("GET", `/v1/offers${qs(p)}`),
+    offers: (p: { q?: string; category?: string; cursor?: string; sort?: string; campus?: string } = {}) => call<Page<Offer>>("GET", `/v1/offers${qs(p)}`),
+    campuses: () => call<{ campuses: Campus[] }>("GET", "/v1/campuses"),
+    exportData: () => call<object>("GET", "/v1/account/export"),
+    topups: () => call<{ topups: Topup[] }>("GET", "/v1/studio/topups"),
+    startTopup: (amountPaise: number) => call<{ id: string; url: string }>("POST", "/v1/studio/topups", { amountPaise }),
+    checkTopup: (id: string) => call<{ status: string }>("POST", `/v1/studio/topups/${encodeURIComponent(id)}/check`, {}),
+    promote: (offerId: string, days: number) => call("POST", "/v1/studio/promote", { offerId, days }),
+    growth: () => call<Growth>("GET", "/v1/admin/growth"),
+    adminExport: (what: string, month: string) => call<{ name: string; csv: string }>("GET", `/v1/admin/export?what=${what}&month=${month}`),
+    adminCampuses: () => call<{ campuses: AdminCampus[] }>("GET", "/v1/admin/campuses"),
+    addCampus: (c: { name: string; city: string; domains: string[] }) => call("POST", "/v1/admin/campuses", c),
+    pausePayouts: (on: boolean) => call("POST", "/v1/admin/payouts/pause", { on }),
+    resolveAlert: (key: string) => call("POST", "/v1/admin/alerts/resolve", { key }),
     brand: (slug: string) => call<BrandPage>("GET", `/v1/brands/${encodeURIComponent(slug)}`),
     click: (offerId: string, ref?: string) => call<Visit>("POST", "/v1/clicks", { offerId, ref }),
     drops: () => call<Drops>("GET", "/v1/drops"),
@@ -124,7 +136,7 @@ export function createClient({ baseUrl, headers, fetch: f = fetch }: Options) {
     adminBrand: (id: string, status: string) => call("POST", `/v1/admin/brands/${id}/status`, { status }),
     adminOffer: (id: string, status: string) => call("POST", `/v1/admin/offers/${id}/status`, { status }),
     adminFund: (id: string, amountPaise: number, reference: string) => call("POST", `/v1/admin/brands/${id}/funds`, { amountPaise, reference }),
-    adminPayout: (id: string, status: "paid" | "failed", reference: string) => call("POST", `/v1/admin/payouts/${id}/settle`, { status, reference }),
+    adminPayout: (id: string, status: "paid" | "failed" | "send", reference: string) => call("POST", `/v1/admin/payouts/${id}/settle`, { status, reference }),
   };
 }
 export type Client = ReturnType<typeof createClient>;

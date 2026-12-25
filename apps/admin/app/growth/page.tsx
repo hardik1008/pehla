@@ -1,0 +1,25 @@
+"use client";
+import { inr, type Growth } from "@pehla/shared";
+import { api } from "@pehla/web-ui/api";
+import { Bars } from "@pehla/web-ui/bars";
+import { useEffect, useState } from "react";
+import { useDesk } from "@/components/shell";
+const name = (m: string) => new Date(`${m}-01T00:00:00Z`).toLocaleDateString("en-IN", { month: "short", year: "2-digit", timeZone: "UTC" });
+const pc = (a: number, b: number) => b ? `${Math.round((a / b) * 100)}%` : "–";
+/** The numbers an investor asks for, counted the strict way. */
+export default function GrowthPage() {
+  const { busy, run } = useDesk(), [g, setG] = useState<Growth>(), [error, setError] = useState(""), [month, setMonth] = useState(() => new Date().toISOString().slice(0, 7));
+  useEffect(() => { api.growth().then(setG, (e) => setError(e.message)); }, []);
+  const get = (what: string) => run(async () => { const { name, csv } = await api.adminExport(what, month), url = URL.createObjectURL(new Blob(["\ufeff", csv], { type: "text/csv" })), a = document.createElement("a"); a.href = url; a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(url), 5000); });
+  if (!g) return <><h1>Growth</h1>{error ? <p role="alert" className="error">{error}</p> : <p aria-busy>Counting…</p>}</>;
+  const goal = (label: string, a: number, b: number, target: number, about: string) => { const ok = b > 0 && a / b >= target; return <div><dt>{label}</dt><dd>{pc(a, b)}</dd><p className={`sub ${b && ok ? "good" : ""}`}>{!b ? "Not enough history yet" : ok ? `Above the ${target * 100}% target` : `Target ${target * 100}%`}</p><p className="sub">{about}</p></div>; };
+  const full = g.months.filter((m, i, all) => all.slice(0, i + 1).some((x) => x.orders)), last = full.slice(-6);
+  return <><h1>Growth</h1><p className="lead">Returned orders and founders buying from themselves are left out.</p>
+    <dl className="stats">{goal("Buyers who came back", g.cameBack, g.ripeBuyers, 0.3, `${g.cameBack} of ${g.ripeBuyers} ordered again within 60 days`)}{goal("Tracked without help", g.tracked, g.orders, 0.95, `${g.tracked} of ${g.orders} orders in 30 days`)}{goal("Startups that paid again", g.paidAgain, g.paidOnce, 0.5, `${g.paidAgain} of ${g.paidOnce} added money twice or more`)}<div><dt>Startups selling</dt><dd>{g.selling}</dd><p className="sub">Had an order in 30 days</p></div></dl>
+    <div className="charts tinted"><Bars title="Sales a month" noun="Sales" money data={g.months.map((m) => ({ label: name(m.month), n: m.salesPaise }))} /><Bars title="New buyers a month" noun="new buyers" data={g.months.map((m) => ({ label: name(m.month), n: m.newBuyers }))} /></div>
+    <h2>Do people come back?</h2><p className="soft">Each row is everyone whose first order was that month, and the share who ordered in later months.</p>
+    {g.cohorts.length ? <div className="scrollx"><table className="grid2"><thead><tr><th>First order</th><th>Buyers</th>{[1, 2, 3, 4, 5].map((i) => <th key={i}>Month {i}</th>)}</tr></thead><tbody>{g.cohorts.map((c) => <tr key={c.month}><th>{name(c.month)}</th><td>{c.size}</td>{[0, 1, 2, 3, 4].map((i) => { const n = c.back[i], share = n === undefined ? 0 : n / c.size; return <td key={i} style={n === undefined ? undefined : { background: `color-mix(in oklab, light-dark(#2f45c5,#8a9bff) ${Math.round(Math.min(share, 0.6) * 60)}%, var(--bg))` }}>{n === undefined ? "" : pc(n, c.size)}</td>; })}</tr>)}</tbody></table></div> : <p>No orders yet.</p>}
+    <h2>What we earn</h2>{last.length ? <div className="scrollx"><table className="grid2"><thead><tr><th>Month</th><th>Sales</th><th>Order fees</th><th>Sponsored</th><th>Payment costs</th><th>Left over</th><th>Of sales</th></tr></thead><tbody>{last.map((m) => { const left = m.feesPaise + m.sponsoredPaise - m.costPaise; return <tr key={m.month}><th>{name(m.month)}</th><td>{inr(m.salesPaise)}</td><td>{inr(m.feesPaise)}</td><td>{inr(m.sponsoredPaise)}</td><td>{inr(m.costPaise)}</td><td>{inr(left)}</td><td>{m.salesPaise ? `${((left / m.salesPaise) * 100).toFixed(1)}%` : "–"}</td></tr>; })}</tbody></table></div> : <p>No orders yet.</p>}<p className="soft">Before salaries, hosting, marketing and tax.</p>
+    <h2>Campuses, last 30 days</h2><div className="scrollx"><table className="grid2"><thead><tr><th>Campus</th><th>People</th><th>Buyers</th><th>Sales</th></tr></thead><tbody>{g.campuses.map((c) => <tr key={c.name}><th>{c.name}</th><td>{c.people.toLocaleString("en-IN")}</td><td>{c.buyers.toLocaleString("en-IN")}</td><td>{inr(c.salesPaise)}</td></tr>)}</tbody></table></div>
+    <h2>For your accountant</h2><p className="soft">One month at a time, as spreadsheets.</p><div className="acts" style={{ justifyContent: "flex-start", alignItems: "end", marginTop: 12 }}><input type="month" aria-label="Month" value={month} onChange={(e) => setMonth(e.target.value)} style={{ width: 190 }} />{[["fees", "Fees to invoice"], ["topups", "Money in"], ["withdrawals", "Withdrawals"]].map(([w, t]) => <button key={w} className="btn ghost" disabled={busy || !month} onClick={() => get(w!)}>{t}</button>)}</div></>;
+}

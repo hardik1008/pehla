@@ -16,7 +16,7 @@ RUN corepack enable
 COPY package.json pnpm-workspace.yaml pnpm-lock.yaml ./
 COPY packages/shared/package.json packages/shared/
 COPY apps/api/package.json apps/api/
-RUN pnpm install --frozen-lockfile --prod --filter @pehla/api
+RUN pnpm install --frozen-lockfile --prod --filter @pehla/api --config.node-linker=isolated && rm -rf /root/.local/share/pnpm /root/.cache
 COPY --from=build /app/apps/api/dist apps/api/dist
 COPY apps/api/migrations apps/api/migrations
 USER node

@@ -8,3 +8,8 @@ dist
 next-env.d.ts
 expo-env.d.ts
 .mobile-preview
+
+# Production settings, certificates and backups
+deploy/.env
+deploy/tls.caddy
+deploy/backups/

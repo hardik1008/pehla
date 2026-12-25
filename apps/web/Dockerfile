@@ -19,7 +19,10 @@ ENV API_URL=$API_URL SITE_URL=$SITE_URL NEXT_PUBLIC_ADMIN_URL=$NEXT_PUBLIC_ADMIN
 RUN pnpm --filter @pehla/web build
 FROM node:22-slim
 WORKDIR /app
-ENV NODE_ENV=production HOSTNAME=0.0.0.0 PORT=3000
+# Pages are also rendered while running, so it needs these again.
+ARG API_URL
+ARG SITE_URL
+ENV NODE_ENV=production HOSTNAME=0.0.0.0 PORT=3000 API_URL=$API_URL SITE_URL=$SITE_URL
 COPY --from=build /app/apps/web/.next/standalone ./
 COPY --from=build /app/apps/web/.next/static apps/web/.next/static
 COPY --from=build /app/apps/web/public apps/web/public

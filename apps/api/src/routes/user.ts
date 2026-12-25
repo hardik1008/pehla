@@ -106,7 +106,7 @@ export async function userRoutes(app: FastifyInstance) {
   app.post("/v1/payouts", perPerson(10), async (req) => {
     const { user: u } = await requireConfirmed(req);
     const key = z.string({ error: "Missing idempotency key." }).min(8).max(100).parse(req.headers["idempotency-key"]);
-    const b = z.object({ amountPaise: z.number().int().positive().max(1e9), upi: z.string().trim().regex(/^[\w.-]{2,60}@[a-zA-Z]{2,30}$/, "Enter a UPI ID like name@bank.") }).parse(req.body);
+    const b = z.object({ amountPaise: z.number().int().positive().max(1e9), upi: z.string().trim().regex(/^[\w.-]{2,60}@[a-zA-Z]{2,30}$/, "Enter a UPI ID like name@bank.").toLowerCase() }).parse(req.body);
     return requestPayout(u.id, key, b.amountPaise, b.upi);
   });
 }

@@ -5,21 +5,21 @@ import { Matchbox, Trail } from "@/components/ui";
 import { serverApi } from "@/lib/server";
 import { Feed } from "./feed";
 import { Sort } from "./sort";
-type Props = { searchParams: Promise<{ q?: string; category?: string; sort?: string }> };
+type Props = { searchParams: Promise<{ q?: string; category?: string; sort?: string; campus?: string }> };
 export default async function Home({ searchParams }: Props) {
-  const s = await searchParams, q = typeof s.q === "string" ? s.q.slice(0, 60) : "", category = CATEGORIES.find((c) => c.id === s.category), sort = s.sort === "new" || s.sort === "rate" ? s.sort : "popular";
-  const [page, drops] = await Promise.all([serverApi.offers({ q, category: category?.id, sort }), serverApi.drops()]);
-  const at = (id?: string) => { const p = new URLSearchParams({ ...(id && { category: id }), ...(sort !== "popular" && { sort }) }).toString(); return p ? `/?${p}` : "/"; };
+  const s = await searchParams, q = typeof s.q === "string" ? s.q.slice(0, 60) : "", category = CATEGORIES.find((c) => c.id === s.category), sort = s.sort === "new" || s.sort === "rate" ? s.sort : "popular", campusSlug = typeof s.campus === "string" ? s.campus.slice(0, 60) : undefined;
+  const [page, drops, { campuses }] = await Promise.all([serverApi.offers({ q, category: category?.id, sort, campus: campusSlug }), serverApi.drops(), serverApi.campuses()]), campus = campuses.find((c) => c.slug === campusSlug), open = campuses.filter((c) => c.startups || c === campus);
+  const at = (id?: string) => { const p = new URLSearchParams({ ...(id && { category: id }), ...(sort !== "popular" && { sort }), ...(campus && { campus: campus.slug }) }).toString(); return p ? `/?${p}` : "/"; };
   return <>
     <section className="hero"><picture><source media="(max-width:820px)" srcSet="/hero-phone.webp" /><img src="/hero.webp" srcSet="/hero-1440.webp 1440w, /hero.webp 2600w" sizes="100vw" width={2600} height={1092} alt="Products from startups on Pehla: canned chai, sunscreen, tees, headphones, a potted herb and a notebook" fetchPriority="high" /></picture>
       <h1>Be their first customer</h1>
       <div><p>Shop from startups built on campus. They pay you back in real cash, straight to your UPI.</p>
         <form action="/" role="search"><label className="sr" htmlFor="q">Search startups</label><input id="q" name="q" type="search" defaultValue={q} placeholder="Search chai, tees, notes…" /><button className="btn">Search</button></form></div></section>
-    <section className="band" aria-labelledby="feed"><h2 id="feed" className={q ? "" : "sr"} style={q ? { marginBottom: 16 } : undefined}>{q ? `Results for “${q}”` : category ? category.name : "Startups selling now"}</h2>
+    <section className="band" aria-labelledby="feed"><h2 id="feed" className={q || campus ? "" : "sr"} style={q || campus ? { marginBottom: 16 } : undefined}>{q ? `Results for “${q}”` : campus ? `From ${campus.name}` : category ? category.name : "Startups selling now"}</h2>
       <div className="bar"><nav className="chips" aria-label="Categories"><Link href={at()} scroll={false} aria-current={!category ? "page" : undefined}>Everything</Link>
-        {CATEGORIES.map((c) => <Link key={c.id} href={at(c.id)} scroll={false} aria-current={c.id === category?.id ? "page" : undefined}>{c.name}</Link>)}</nav><Sort value={sort} /></div>
-      <Feed key={`${q}|${category?.id}|${sort}`} first={page} q={q} category={category?.id} sort={sort} /></section>
-    {!q && !category && <Drops first={drops} />}
+        {CATEGORIES.map((c) => <Link key={c.id} href={at(c.id)} scroll={false} aria-current={c.id === category?.id ? "page" : undefined}>{c.name}</Link>)}</nav><Sort value={sort} campuses={open} campus={campus?.slug} /></div>
+      <Feed key={`${q}|${category?.id}|${sort}|${campus?.slug}`} first={page} q={q} category={category?.id} sort={sort} campus={campusSlug} /></section>
+    {!q && !category && !campus && <Drops first={drops} />}
     <section className="band promise"><div><h2>Cashback you can check</h2><p>Every order shows where it is, from your visit to your UPI. If one doesn’t show up, tell us. The startup has 72 hours to answer, and if it doesn’t, we approve your cashback.</p><p><Link href="/help">How cashback works</Link></p></div>
       <div className="slip" aria-label="Example order"><div className="split"><b>Example order</b><b className="good">₹108 back</b></div>
         <Trail steps={[{ what: "You visited the store", when: "3 March, 6:40 pm", state: "done" }, { what: "The store reported your order", when: "3 March, 6:52 pm", state: "done" }, { what: "The return window closed", when: "17 March", state: "done" }, { what: "Ready to send to your UPI", when: "17 March", state: "done" }]} /></div></section>

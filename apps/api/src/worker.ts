@@ -3,6 +3,8 @@ import { announceDrops, releaseExpiredClaims } from "./drops";
 import { deliverEmail, deliverInApp, deliverWhatsapp } from "./events";
 import { checkReceipts, deliverPush } from "./push";
 import { checkHealth } from "./connect/engine";
+import { checkPayouts, checkTopups, sendPayouts } from "./money";
+import { checkBooks, clear, raise, selfCheck, sendAlerts } from "./ops";
 import { settleOverdue } from "./missing";
 import { confirmDue } from "./rewards";
 
@@ -25,6 +27,7 @@ async function tidy() {
   await pool.query("delete from inbound where created_at < now() - interval '90 days'");
   await pool.query("delete from early_returns where created_at < now() - interval '60 days'");
   await pool.query("delete from devices where seen_at < now() - interval '270 days'");
+  await pool.query("delete from alerts where resolved_at < now() - interval '90 days'");
 }
 /** Repeats a batch job until it has nothing left. */
 const drain = (job: () => Promise<number>) => async () => { while (await job()); };
@@ -33,7 +36,8 @@ const JOBS: [name: string, everySeconds: number, run: () => Promise<unknown>][] 
   ["notifications", 1, drain(deliverInApp)], ["email", 5, drain(() => deliverEmail())],
   ["whatsapp", 5, drain(() => deliverWhatsapp())], ["push", 1, drain(() => deliverPush())], ["push receipts", 300, () => checkReceipts()],
   ["store health", 60, drain(() => checkHealth())], ["missing orders", 60, drain(() => settleOverdue())],
-  ["release cashback", 30, drain(confirmDue)], ["ranking", 300, refreshScores], ["tidy", 3600, tidy],
+  ["release cashback", 30, drain(confirmDue)], ["send withdrawals", 10, drain(() => sendPayouts())], ["check withdrawals", 300, checkPayouts], ["check top-ups", 60, checkTopups],
+  ["alerts", 30, () => sendAlerts()], ["self check", 300, selfCheck], ["check the books", 3600, checkBooks], ["ranking", 300, refreshScores], ["tidy", 3600, tidy],
 ];
 /** Each job has its own loop, so a slow or failing one never holds up the rest. */
 export function startWorker(log: { error: (o: unknown, m: string) => void }) {
@@ -41,7 +45,10 @@ export function startWorker(log: { error: (o: unknown, m: string) => void }) {
   const wake = new Set<() => void>();
   const sleep = (s: number) => new Promise<void>((done) => { const end = () => { clearTimeout(t); wake.delete(end); done(); }; const t = setTimeout(end, s * 1000); wake.add(end); });
   const loops = JOBS.map(async ([name, every, run]) => {
-    while (!stopped) { try { await run(); } catch (e) { log.error(e, `job failed: ${name}`); } if (!stopped) await sleep(every); }
+    let bad = 0;
+    while (!stopped) {
+      try { await run(); if (bad >= 3) await clear(`job:${name}`); bad = 0; }
+      catch (e) { log.error(e, `job failed: ${name}`); if (++bad === 3) await raise(`job:${name}`, `A background job keeps failing: ${name}`, String((e as Error).message)); } if (!stopped) await sleep(every); }
   });
   return async () => { stopped = true; for (const w of [...wake]) w(); await Promise.all(loops); };
 }

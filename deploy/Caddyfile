@@ -1,0 +1,15 @@
+# Certificates are fetched and renewed by themselves. deploy/start.sh writes tls.caddy.
+{$DOMAIN} {
+	import tls.caddy*
+	encode zstd gzip
+	reverse_proxy web:3000
+}
+www.{$DOMAIN} {
+	import tls.caddy*
+	redir https://{$DOMAIN}{uri} permanent
+}
+admin.{$DOMAIN} {
+	import tls.caddy*
+	encode zstd gzip
+	reverse_proxy admin:3001
+}

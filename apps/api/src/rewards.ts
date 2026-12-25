@@ -8,6 +8,8 @@ import { bad, conflict, HttpError, notFound } from "./errors";
 import { useClaim } from "./drops";
 import { emit } from "./events";
 import { balance, post } from "./ledger";
+import { payoutFlags } from "./money";
+import { payoutsOn } from "./razorpay";
 
 /** Shared by offers and drops. Expects aliases o (offers), b (brands), a (brand_funds account). */
 export const OFFER_IS_OPEN = `o.status = 'live' and b.status = 'approved' and (o.ends_at is null or o.ends_at > now()) and o.spent_paise < o.budget_paise and coalesce(a.balance_paise, 0) + b.credit_paise > 0
@@ -227,19 +229,32 @@ export async function requestPayout(userId: string, key: string, amount: number,
     const [a] = await q(c, "select balance_paise b from accounts where kind = 'user_available' and owner_id = $1 for update", [userId]);
     if ((a?.b ?? 0) < amount) throw bad("insufficient", "That's more than you have available.");
     await post(c, `payout:${p.id}`, [{ kind: "user_available", owner: userId, amount: -amount }, { kind: "payout_clearing", amount }]);
+    const flags = await payoutFlags(c, userId, p.id, amount, upi);
+    await c.query("update payouts set flags = $2, stage = $3 where id = $1", [p.id, flags, payoutsOn && !flags.length ? "queued" : "review"]);
     return { id: p.id as string };
   });
 }
 
-export async function settlePayout(id: string, status: "paid" | "failed", reference: string, actorId: string) {
+/** Call with the withdrawal locked and still 'requested'. */
+export async function settle(c: PoolClient, p: any, status: "paid" | "failed", reference: string, by: "team" | "provider") {
+  await c.query("update payouts set status = $2, reference = $3, settled_at = now(), settled_by = $4 where id = $1", [p.id, status, reference, by]);
+  await post(c, `settle:${p.id}`, [{ kind: "payout_clearing", amount: -p.amount_paise },
+    status === "paid" ? { kind: "external", amount: p.amount_paise } : { kind: "user_available", owner: p.user_id, amount: p.amount_paise }]);
+  await emit(c, status === "paid" ? "payout.paid" : "payout.failed", p.id, p.user_id, { paise: p.amount_paise, upi: p.upi });
+  await c.query("update alerts set resolved_at = now() where key = $1 and resolved_at is null", [`payout:${p.id}`]);
+}
+export async function settlePayout(id: string, status: "paid" | "failed" | "send", reference: string, actorId: string) {
   return tx(async (c) => {
     const [p] = await q(c, "select * from payouts where id = $1 for update", [id]);
     if (!p) throw notFound();
     if (p.status !== "requested") throw conflict("settled", "This withdrawal was already settled.");
-    await c.query("update payouts set status = $2, reference = $3, settled_at = now() where id = $1", [id, status, reference]);
-    await post(c, `settle:${id}`, [{ kind: "payout_clearing", amount: -p.amount_paise },
-      status === "paid" ? { kind: "external", amount: p.amount_paise } : { kind: "user_available", owner: p.user_id, amount: p.amount_paise }]);
-    await emit(c, status === "paid" ? "payout.paid" : "payout.failed", id, p.user_id, { paise: p.amount_paise, upi: p.upi });
+    // Paying by hand something that is already on its way would pay it twice.
+    if (p.stage === "queued" || p.stage === "sent") throw conflict("sending", "This one is already being sent automatically.");
+    if (status === "send") {
+      if (!payoutsOn) throw conflict("not_set_up", "Automatic withdrawals aren’t set up yet.");
+      if (p.stage !== "review") throw conflict("stuck", "This one was already tried. Look it up at Razorpay, then record what happened.");
+      await c.query("update payouts set stage = 'queued', next_at = now() where id = $1", [id]);
+    } else await settle(c, p, status, reference, "team");
     await c.query("insert into audit_log (actor_id, action, target, data) values ($1,$2,$3,$4)", [actorId, `payout.${status}`, id, { reference }]);
   });
 }

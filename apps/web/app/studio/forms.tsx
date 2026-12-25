@@ -18,10 +18,10 @@ export function BrandForm({ done }: { done: () => void }) {
     {error && <p role="alert" className="error wide">{error}</p>}<button className="btn big wide" disabled={busy}>{busy ? "Saving…" : "Send for review"}</button></form>
     <Matchbox brand={{ category: f.category, palette: f.palette, name: f.name || "Your name" }} number={1} /></section>;
 }
-export function OfferForm({ site, done }: { site: string; done: () => void }) {
+export function OfferForm({ site, feeBps, done }: { site: string; feeBps: number; done: () => void }) {
   const [f, set] = useState({ title: "", details: "", landingUrl: site, coupon: "", pub: "10", mem: "15", shr: "5", cap: "5000", hold: "14", budget: "10000" }), [error, setError] = useState(""), [busy, setBusy] = useState(false);
   const on = (k: keyof typeof f) => (e: React.ChangeEvent<any>) => set({ ...f, [k]: e.target.value }), bp = (s: string) => Math.round(+s * 100);
-  const cost = splitOrder(1000_00, { userBps: bp(f.mem), sharerBps: bp(f.shr), platformBps: 200, orderCapPaise: Math.max(1, bp(f.cap)) }).cost;
+  const cost = splitOrder(1000_00, { userBps: bp(f.mem), sharerBps: bp(f.shr), platformBps: feeBps, orderCapPaise: Math.max(1, bp(f.cap)) }).cost;
   async function submit(e: React.FormEvent) {
     e.preventDefault(); setBusy(true); setError("");
     try { await api.createOffer({ title: f.title, details: f.details, landingUrl: f.landingUrl, coupon: f.coupon, publicBps: bp(f.pub), memberBps: bp(f.mem), sharerBps: bp(f.shr), orderCapPaise: bp(f.cap), holdDays: +f.hold, budgetPaise: bp(f.budget) }); done(); }
@@ -34,15 +34,15 @@ export function OfferForm({ site, done }: { site: string; done: () => void }) {
     {num("pub", "Cashback %", "For everyone", 1, 70)}{num("mem", "Campus rate %", "For verified campus emails", 1, 70)}{num("shr", "Sharing reward %", "For whoever sent the buyer", 0, 70)}
     {num("cap", "Counts on the first ₹", "Limits your cost on big orders", 100, 1e7)}{num("hold", "Return window, days", "Cashback unlocks after this", 0, 90)}{num("budget", "Total budget ₹", "The offer hides when it’s used up", 500, 1e8)}
     <Field wide id="det" label="Terms" hint="What counts and what doesn’t"><textarea id="det" rows={2} maxLength={600} value={f.details} onChange={on("details")} /></Field>
-    <p className="note wide">On a ₹1,000 order you’d pay at most {inr(cost)}, including Pehla’s 2% fee.</p>
+    <p className="note wide">On a ₹1,000 order you’d pay at most {inr(cost)}, including Pehla’s {feeBps / 100}% fee.</p>
     {error && <p role="alert" className="error wide">{error}</p>}<button className="btn big wide" disabled={busy}>{busy ? "Saving…" : "Send for review"}</button></form>;
 }
 
 const localTime = (d: Date) => new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
-export function DropForm({ offers, done }: { offers: StudioOffer[]; done: () => void }) {
+export function DropForm({ offers, feeBps, done }: { offers: StudioOffer[]; feeBps: number; done: () => void }) {
   const [f, set] = useState(() => ({ offerId: offers[0]!.id, rate: String(Math.min(70, offers[0]!.memberBps / 100 + 15)), slots: "50", start: localTime(new Date(Date.now() + 24 * 3600_000)), hours: "3" })), [error, setError] = useState(""), [busy, setBusy] = useState(false);
   const on = (k: keyof typeof f) => (e: React.ChangeEvent<any>) => set({ ...f, [k]: e.target.value }), o = offers.find((x) => x.id === f.offerId)!;
-  const most = splitOrder(o.orderCapPaise, { userBps: Math.round(+f.rate * 100), sharerBps: o.sharerBps, platformBps: 200, orderCapPaise: o.orderCapPaise }).cost * +f.slots;
+  const most = splitOrder(o.orderCapPaise, { userBps: Math.round(+f.rate * 100), sharerBps: o.sharerBps, platformBps: feeBps, orderCapPaise: o.orderCapPaise }).cost * +f.slots;
   async function submit(e: React.FormEvent) {
     e.preventDefault(); setBusy(true); setError("");
     const start = new Date(f.start);

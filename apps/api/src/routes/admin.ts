@@ -1,13 +1,15 @@
 import type { FastifyInstance } from "fastify";
-import type { AdminPerson, AdminQueue, AdminReview, AuditEntry } from "@pehla/shared";
+import type { AdminCampus, AdminPerson, AdminQueue, AdminReview, AuditEntry } from "@pehla/shared";
 import { z } from "zod";
 import { requireAdmin, requireAdminConfirmed } from "../auth";
 import { pool, q, tx } from "../db";
 import { conflict, notFound } from "../errors";
 import { emit } from "../events";
 import { sharedBalance } from "../ledger";
+import { payoutsPaused } from "../money";
+import { payoutsOn } from "../razorpay";
 import { fundBrand, settlePayout } from "../rewards";
-import { clearFeedCache } from "./public";
+import { clearFeedCache } from "../feed-cache";
 const Id = z.object({ id: z.uuid() });
 // Banks print the same reference in different ways, and it must only ever be credited once.
 const reference = z.string().transform((s) => s.replace(/\s+/g, "").toUpperCase()).pipe(z.string().min(4, "Enter the bank reference.").max(80));
@@ -15,19 +17,21 @@ const reference = z.string().transform((s) => s.replace(/\s+/g, "").toUpperCase(
 export async function adminRoutes(app: FastifyInstance) {
   app.get("/v1/admin/queue", async (req): Promise<AdminQueue> => {
     await requireAdmin(req);
-    const [brands, offers, payouts, revenuePaise, drops, [dead], missing] = await Promise.all([
+    const [brands, offers, payouts, revenuePaise, drops, [dead], missing, alerts, paused] = await Promise.all([
       q(pool, `select b.id, b.slug, b.name, b.tagline, b.story, b.category, b.palette, b.website_url "websiteUrl", b.status, coalesce(u.email, u.phone) "ownerEmail", coalesce(a.balance_paise,0) "fundsPaise", b.kind, b.credit_paise "creditPaise", (select x.status from connections x where x.brand_id = b.id) connection, (select x.problem from connections x where x.brand_id = b.id) problem
         from brands b left join users u on u.id = b.owner_id left join accounts a on a.kind = 'brand_funds' and a.owner_id = b.id order by (b.status = 'review') desc, b.created_at desc limit 200`),
       q(pool, `select o.id, o.title, b.name "brandName", o.landing_url "landingUrl", o.member_bps "memberBps", o.public_bps "publicBps", o.sharer_bps "sharerBps", o.budget_paise "budgetPaise" from offers o join brands b on b.id = o.brand_id where o.status = 'review' order by o.created_at limit 100`),
-      q(pool, `select p.id, p.amount_paise "amountPaise", p.upi, p.status, p.created_at "createdAt", coalesce(u.email, u.phone) email from payouts p join users u on u.id = p.user_id where p.status = 'requested' order by p.created_at limit 100`),
+      q(pool, `select p.id, p.amount_paise "amountPaise", p.upi, p.status, p.created_at "createdAt", coalesce(u.email, u.phone, 'Deleted account') email, p.stage, p.flags, p.problem from payouts p join users u on u.id = p.user_id where p.status = 'requested' order by (p.stage in ('review','stuck')) desc, p.created_at limit 100`),
       sharedBalance(pool, "platform_revenue"),
       q(pool, `select d.id, b.name "brandName", o.title "offerTitle", d.user_bps bps, d.slots, d.starts_at "startsAt", d.ends_at "endsAt", coalesce(a.balance_paise,0) "fundsPaise",
         (d.slots * o.order_cap_paise * (d.user_bps + o.sharer_bps + o.platform_bps) / 10000)::bigint "maxCostPaise"
         from drops d join offers o on o.id = d.offer_id join brands b on b.id = o.brand_id left join accounts a on a.kind = 'brand_funds' and a.owner_id = b.id where d.status = 'review' and d.ends_at > now() order by d.starts_at limit 100`),
       q(pool, "select (select count(*) from deliveries where status = 'dead') + (select count(*) from push_deliveries where status = 'dead' and next_at > now() - interval '7 days') n"),
       q(pool, `select m.id, b.name "brandName", m.order_ref "orderRef", m.amount_paise "amountPaise", m.reason, m.created_at "createdAt", k.created_at "clickedAt", (select count(*) from missing_orders p where p.user_id = m.user_id) reports from missing_orders m join brands b on b.id = m.brand_id join clicks k on k.id = m.click_id where m.status = 'escalated' order by m.created_at limit 100`),
+      q(pool, `select key, title, detail, times, first_at "firstAt", last_at "lastAt" from alerts where resolved_at is null order by last_at desc limit 50`),
+      payoutsPaused(),
     ]);
-    return { brands, offers, payouts, revenuePaise, drops, deadDeliveries: dead.n, missing };
+    return { brands, offers, payouts, revenuePaise, drops, deadDeliveries: dead.n, missing, alerts, payoutMode: !payoutsOn ? "manual" : paused ? "paused" : "auto" };
   });
   const setStatus = (table: "brands" | "offers" | "drops", allowed: [string, ...string[]]) => async (req: any) => {
     const admin = await requireAdmin(req), { id } = Id.parse(req.params), { status } = z.object({ status: z.enum(allowed) }).parse(req.body);
@@ -56,9 +60,53 @@ export async function adminRoutes(app: FastifyInstance) {
   });
   app.post("/v1/admin/payouts/:id/settle", async (req) => {
     const admin = await requireAdminConfirmed(req), { id } = Id.parse(req.params);
-    const b = z.object({ status: z.enum(["paid", "failed"]), reference }).parse(req.body);
+    const b = z.union([z.object({ status: z.enum(["paid", "failed"]), reference }), z.object({ status: z.literal("send"), reference: z.string().max(80).default("") })]).parse(req.body);
     await settlePayout(id, b.status, b.reference, admin.id);
     return { ok: true };
+  });
+
+  /** The brake: nothing leaves automatically until someone lets it go again. */
+  app.post("/v1/admin/payouts/pause", async (req) => {
+    const admin = await requireAdminConfirmed(req), { on } = z.object({ on: z.boolean() }).parse(req.body);
+    await tx(async (c) => {
+      await c.query("insert into settings values ('payouts_paused', $1) on conflict (key) do update set value = excluded.value", [JSON.stringify(on)]);
+      await c.query("insert into audit_log (actor_id, action, target) values ($1,$2,'payouts')", [admin.id, on ? "payouts.paused" : "payouts.resumed"]);
+    });
+    return { ok: true };
+  });
+  app.post("/v1/admin/alerts/resolve", async (req) => {
+    const admin = await requireAdmin(req), { key } = z.object({ key: z.string().max(300) }).parse(req.body);
+    await tx(async (c) => { if ((await c.query("update alerts set resolved_at = now() where key = $1 and resolved_at is null", [key])).rowCount) await c.query("insert into audit_log (actor_id, action, target) values ($1,'alerts.resolved',$2)", [admin.id, key]); });
+    return { ok: true };
+  });
+
+  // ---------- Campuses ----------
+  app.get("/v1/admin/campuses", async (req): Promise<{ campuses: AdminCampus[] }> => {
+    await requireAdmin(req);
+    return { campuses: await q(pool, `select c.id, c.slug, c.name, c.city, (select coalesce(array_agg(domain order by domain), '{}') from campus_domains d where d.campus_id = c.id) domains, (select count(*) from users u where u.campus_id = c.id and u.deleted_at is null) people,
+      (select count(*) from brands b where b.campus_id = c.id and b.status = 'approved') startups from campuses c order by c.created_at`) };
+  });
+  // Anyone can open an address on these, so they prove nothing about a campus.
+  const OPEN = new Set(["gmail.com", "googlemail.com", "outlook.com", "hotmail.com", "live.com", "yahoo.com", "yahoo.co.in", "yahoo.in", "rediffmail.com", "icloud.com", "me.com", "proton.me", "protonmail.com", "zoho.com", "zohomail.in", "aol.com", "mail.com"]);
+  app.post("/v1/admin/campuses", async (req) => {
+    const admin = await requireAdmin(req);
+    const b = z.object({ name: z.string().trim().min(2, "Enter the campus name.").max(80), city: z.string().trim().min(2, "Enter the city.").max(60),
+      domains: z.array(z.string().trim().toLowerCase().transform((s) => s.replace(/^@/, "")).pipe(z.string().regex(/^([a-z0-9-]+\.)+[a-z]{2,}$/, "Enter an email domain like campus.edu.in."))).min(1, "Add at least one email domain.").max(10) }).parse(req.body);
+    const open = b.domains.find((d) => OPEN.has(d));
+    if (open) throw conflict("open_domain", `Anyone can get an address on ${open}, so it can’t belong to a campus.`);
+    const base = b.name.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 50) || "campus";
+    const id = await tx(async (c) => {
+      const [r] = await q(c, "insert into campuses (slug, name, city) values ($1,$2,$3) on conflict (slug) do nothing returning id", [base, b.name, b.city]);
+      if (!r) throw conflict("exists", "That campus is already here.");
+      await c.query("insert into campus_domains (domain, campus_id) select distinct d, $2::uuid from unnest($1::text[]) d", [b.domains, r.id]);
+      // People who joined before their campus did.
+      await c.query("update users set campus_id = $2, is_member = true where split_part(email, '@', 2) = any($1)", [b.domains, r.id]);
+      await c.query("update brands set campus_id = $1 where owner_id in (select id from users where campus_id = $1)", [r.id]);
+      await c.query("insert into audit_log (actor_id, action, target, data) values ($1,'campuses.added',$2,$3)", [admin.id, r.id, { domains: b.domains }]);
+      return r.id;
+    }).catch((e) => { if (e.code === "23505") throw conflict("domain", "One of those domains already belongs to another campus."); throw e; });
+    clearFeedCache();
+    return { id };
   });
 
   // ---------- People ----------
@@ -78,7 +126,11 @@ export async function adminRoutes(app: FastifyInstance) {
     await tx(async (c) => {
       const r = await c.query("update users set blocked_at = case when $2 then now() end, block_reason = $3 where id = $1 and deleted_at is null and role <> 'admin'", [id, b.on, b.on ? b.reason : null]);
       if (!r.rowCount) throw notFound("We can’t change that account.");
-      if (b.on) await c.query("delete from sessions where user_id = $1", [id]);
+      if (b.on) {
+        await c.query("delete from sessions where user_id = $1", [id]);
+        // Money that hasn't left yet waits for a person. Once tried, it may already be on its way.
+        await c.query("update payouts set stage = 'review', flags = array_append(flags, 'blocked') where user_id = $1 and status = 'requested' and stage = 'queued' and attempts = 0", [id]);
+      }
       await c.query("insert into audit_log (actor_id, action, target, data) values ($1,$2,$3,$4)", [admin.id, b.on ? "people.blocked" : "people.unblocked", id, b.on ? { reason: b.reason } : {}]);
     });
     return { ok: true };
@@ -92,7 +144,7 @@ export async function adminRoutes(app: FastifyInstance) {
     await requireAdmin(req);
     return { entries: await q(pool, `select l.id::text, u.email who, l.action, l.data detail, l.created_at at,
         coalesce((select name from brands where id::text = l.target), (select b.name || ': ' || o.title from offers o join brands b on b.id = o.brand_id where o.id::text = l.target), (select b.name || ' drop' from drops d join offers o on o.id = d.offer_id join brands b on b.id = o.brand_id where d.id::text = l.target),
-          (select 'Withdrawal to ' || upi from payouts where id::text = l.target), (select b.name || ', order ' || m.order_ref from missing_orders m join brands b on b.id = m.brand_id where m.id::text = l.target), (select coalesce(email, phone, 'Deleted account') from users where id::text = l.target), (select b.name || ' review' from reviews r join brands b on b.id = r.brand_id where r.id::text = l.target)) what
+          (select 'Withdrawal to ' || upi from payouts where id::text = l.target), (select b.name || ', order ' || m.order_ref from missing_orders m join brands b on b.id = m.brand_id where m.id::text = l.target), (select coalesce(email, phone, 'Deleted account') from users where id::text = l.target), (select b.name || ' review' from reviews r join brands b on b.id = r.brand_id where r.id::text = l.target), (select name from campuses where id::text = l.target)) what
       from audit_log l left join users u on u.id = l.actor_id order by l.created_at desc limit 200`) };
   });
 }

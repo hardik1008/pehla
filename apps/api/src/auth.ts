@@ -46,7 +46,10 @@ async function checkCode(challengeId: string, code: string, purpose: string, use
   if (!(await pool.query("update auth_challenges set used = true where id = $1 and not used", [challengeId])).rowCount) throw bad("wrong_code", "That code was already used. Ask for a new one.");
   return c.identifier.startsWith("+") ? { phone: c.identifier } : { email: c.identifier };
 }
-const fromEmail = (email: string) => ({ isMember: config.MEMBER_DOMAINS.includes(email.split("@")[1]!), role: config.ADMIN_EMAILS.includes(email) ? "admin" : "user" });
+async function fromEmail(c: PoolClient, email: string) {
+  const domain = email.split("@")[1]!, [d] = await q(c, "select campus_id from campus_domains where domain = $1", [domain]);
+  return { campusId: (d?.campus_id ?? null) as string | null, isMember: !!d || config.MEMBER_DOMAINS.includes(domain), role: config.ADMIN_EMAILS.includes(email) ? "admin" : "user" };
+}
 
 // ---- sessions ----
 function deviceLabel(req: FastifyRequest) {
@@ -66,10 +69,10 @@ async function openSession(c: PoolClient, req: FastifyRequest, u: any, passkey: 
 export async function signInWithCode(req: FastifyRequest, challengeId: string, code: string, whatsapp: boolean) {
   const who = await checkCode(challengeId, code, "login", null);
   return tx(async (c) => {
-    const ref = token(6);
+    const ref = token(6), is = "email" in who ? await fromEmail(c, who.email) : null;
     const [u] = "email" in who
-      ? await q(c, `insert into users (email, name, role, is_member, ref_code) values ($1,$2,$3,$4,$5) on conflict (email) do update set role = excluded.role, is_member = excluded.is_member returning *`,
-        [who.email, who.email.split("@")[0], fromEmail(who.email).role, fromEmail(who.email).isMember, ref])
+      ? await q(c, `insert into users (email, name, role, is_member, ref_code, campus_id) values ($1,$2,$3,$4,$5,$6) on conflict (email) do update set role = excluded.role, is_member = excluded.is_member, campus_id = excluded.campus_id returning *`,
+        [who.email, who.email.split("@")[0], is!.role, is!.isMember, ref, is!.campusId])
       : await q(c, `insert into users (phone, name, ref_code, whatsapp_at) values ($1,'Shopper',$2, case when $3 then now() end) on conflict (phone) do update set whatsapp_at = case when $3 then coalesce(users.whatsapp_at, now()) else users.whatsapp_at end returning *`, [who.phone, ref, whatsapp]);
     return openSession(c, req, u, false);
   });
@@ -143,8 +146,9 @@ export async function link(s: Session, challengeId: string, code: string, whatsa
   const who = await checkCode(challengeId, code, "link", s.user.id);
   try {
     return await tx(async (c) => {
+      const is = "email" in who ? await fromEmail(c, who.email) : null;
       const [u] = "email" in who
-        ? await q(c, "update users set email = $2, is_member = $3, role = $4 where id = $1 and email is null returning *", [s.user.id, who.email, fromEmail(who.email).isMember, fromEmail(who.email).role])
+        ? await q(c, "update users set email = $2, is_member = $3, role = $4, campus_id = $5 where id = $1 and email is null returning *", [s.user.id, who.email, is!.isMember, is!.role, is!.campusId])
         : await q(c, "update users set phone = $2, whatsapp_at = case when $3 then now() end where id = $1 and phone is null returning *", [s.user.id, who.phone, whatsapp]);
       if (!u) throw conflict("already_set", "Your account already has one. Contact the Pehla team to change it.");
       await emit(c, "security.changed", challengeId, u.id, { what: "email" in who ? `${who.email} was added` : `A number ending ${who.phone.slice(-4)} was added` });

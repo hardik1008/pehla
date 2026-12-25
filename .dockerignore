@@ -6,3 +6,6 @@ node_modules
 .git
 apps/mobile
 apps/api/seed-photos
+deploy
+e2e
+docs

@@ -19,7 +19,7 @@ const month = (s: string) => new Date(s).toLocaleDateString("en-IN", { month: "l
 export default async function BrandPage({ params, searchParams }: Props) {
   const [{ brand: b, offers, reviews }, drops, { r }] = await Promise.all([load((await params).slug), serverApi.drops(), searchParams]), ref = typeof r === "string" ? r.slice(0, 20) : undefined;
   return <><Drops first={drops} slug={b.slug} sharedBy={ref} /><section className="band brand"><Shots brand={b} />
-      <div className="buy"><h1>{b.name}</h1><p className="tagline">{b.tagline}</p>
+      <div className="buy"><h1>{b.name}</h1><p className="tagline">{b.tagline}</p>{b.campus && <p className="soft">Built at {b.campus}</p>}
         <div className="facts">{b.rating ? <Rating brand={b} count /> : <span />}{b.customers > 0 ? <span>{b.customers.toLocaleString("en-IN")} {b.customers === 1 ? "customer" : "customers"} from Pehla</span> : <span />}<Save slug={b.slug} name={b.name} /></div>
         {offers.length ? offers.map((o) => <OfferPanel key={o.id} offer={o} sharedBy={ref} />) : <p>There’s no cashback here right now. You can still <a href={b.websiteUrl} rel="noopener nofollow">visit their store</a>.</p>}</div></section>
     <section className="band about"><div>{b.story && <><h2>The story</h2><p>{b.story}</p></>}{b.traction && <p style={{ marginTop: 20 }}><Link href={`/b/${b.slug}/traction`}>See their verified numbers</Link></p>}

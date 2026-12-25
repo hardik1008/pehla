@@ -1,9 +1,10 @@
 import { readFile } from "node:fs/promises";
 import { isProd, config } from "./config";
 import { token } from "./crypto";
-import { pool, q } from "./db";
+import { pool, q, tx } from "./db";
 import { claimDrop } from "./drops";
 import { deliverInApp } from "./events";
+import { post } from "./ledger";
 import { migrate } from "./migrate";
 import { confirmDue, createClick, fundBrand, recordOrder, requestPayout } from "./rewards";
 import { decideMissing, escalateMissing, reportMissing } from "./missing";
@@ -27,6 +28,8 @@ const B: [string, string, string, string, number, number, number, number, string
 ];
 const mk = async (email: string, name: string, member: boolean, role = "user") =>
   (await q(pool, "insert into users (email, name, is_member, role, ref_code) values ($1,$2,$3,$4,$5) returning id", [email, name, member, role, token(6)]))[0].id as string;
+const campus = async (slug: string, name: string, city: string, domain: string) => { const id = (await q(pool, "insert into campuses (slug, name, city) values ($1,$2,$3) returning id", [slug, name, city]))[0].id as string; await pool.query("insert into campus_domains values ($1,$2)", [domain, id]); return id; };
+const north = await campus("sample-north", "Sample Campus North", "Delhi", "campus.example"), west = await campus("sample-west", "Sample Campus West", "Pune", "west.example");
 const admin = await mk("admin@campus.example", "Admin", true, "admin");
 const buyers: { id: string; isMember: boolean }[] = [];
 for (let i = 0; i < 260; i++) buyers.push({ id: await mk(i ? `buyer${i}@mail.example` : "student@campus.example", i ? `Buyer ${i}` : "Student", i === 0), isMember: i === 0 });
@@ -90,6 +93,11 @@ for (const [i, k] of visits.entries()) {
   const m = await reportMissing(k.user_id, { clickId: k.id, orderRef: `TL-20${i + 41}`, amountPaise: 1_080_00 });
   if (i) { await decideMissing(m.id, false, "We can’t find this order number.", { ownerOf: (await q(pool, "select brand_id b from missing_orders where id = $1", [m.id]))[0].b }); await escalateMissing(k.user_id, m.id); }
 }
+await pool.query("update users set campus_id = $1 where is_member", [north]);
+await pool.query("update users set campus_id = $1 where email like 'buyer%5@%'", [west]);
+await pool.query("update brands set campus_id = case when slug in ('second-row','parchi','dand') then $2::uuid else $1::uuid end", [north, west]);
+await pool.query("insert into promotions (offer_id, days, amount_paise, ends_at) select o.id, 7, 210000, now() + interval '7 days' from offers o join brands b on b.id = o.brand_id where b.slug = 'balcony-farm'");
+await tx(async (c) => { const [p] = await q(c, "select p.id, p.amount_paise a, o.brand_id b from promotions p join offers o on o.id = p.offer_id"); await post(c, `promo:${p.id}`, [{ kind: "brand_funds", owner: p.b, amount: -p.a }, { kind: "platform_revenue", amount: p.a }]); });
 while (await confirmDue()) { /* release everything past its return window */ }
 const [rich] = await q(pool, "select owner_id id from accounts where kind = 'user_available' and owner_id <> $1 and balance_paise >= 30000 order by balance_paise desc limit 1", [buyers[0]!.id]);
 if (rich) await requestPayout(rich.id, "sample-payout", 25_000, "buyer@bank");

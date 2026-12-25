@@ -1,8 +1,9 @@
 import type { FastifyInstance } from "fastify";
-import { CATEGORIES, type Offer, type Page, type Traction } from "@pehla/shared";
+import { CATEGORIES, type Campus, type Offer, type Page, type Traction } from "@pehla/shared";
 import { z } from "zod";
 import { pool, q } from "../db";
 import { brandCard } from "../cards";
+import { cached } from "../feed-cache";
 import { listDrops } from "../drops";
 import { OFFER_IS_OPEN } from "../rewards";
 import { bad, notFound } from "../errors";
@@ -17,18 +18,6 @@ const toOffer = (r: any): Offer => ({
   brand: brandCard(r),
 });
 
-// The feed is the same for everyone, so a short shared cache absorbs traffic spikes. Bounded so odd searches can't fill memory.
-const cache = new Map<string, { until: number; value: Promise<Page<Offer>> }>();
-export const clearFeedCache = () => cache.clear();
-function cached(key: string, load: () => Promise<Page<Offer>>) {
-  const hit = cache.get(key);
-  if (hit && hit.until > Date.now()) return hit.value;
-  if (cache.size >= 500) cache.delete(cache.keys().next().value!);
-  const value = load();
-  cache.set(key, { until: Date.now() + 15_000, value });
-  value.catch(() => cache.delete(key));
-  return value;
-}
 const Cursor = z.tuple([z.number().int(), z.string().uuid()]);
 function readCursor(s: string) {
   try { return Cursor.parse(JSON.parse(Buffer.from(s, "base64url").toString())); } catch { throw bad("cursor", "That page link is no longer valid."); }
@@ -36,9 +25,9 @@ function readCursor(s: string) {
 
 export async function publicRoutes(app: FastifyInstance) {
   app.get("/v1/offers", async (req, reply) => {
-    const p = z.object({ q: z.string().trim().max(60).optional(), category: categoryId.optional(), cursor: z.string().max(200).optional(), sort: z.enum(["popular", "new", "rate"]).default("popular") }).parse(req.query);
+    const p = z.object({ q: z.string().trim().max(60).optional(), category: categoryId.optional(), cursor: z.string().max(200).optional(), sort: z.enum(["popular", "new", "rate"]).default("popular"), campus: z.string().max(60).optional() }).parse(req.query);
     reply.header("cache-control", "public, max-age=15, stale-while-revalidate=60");
-    return cached(JSON.stringify([p.q?.toLowerCase(), p.category, p.cursor, p.sort]), async () => {
+    return cached(JSON.stringify([p.q?.toLowerCase(), p.category, p.cursor, p.sort, p.campus]), async () => {
       const [score, id] = p.cursor ? readCursor(p.cursor) : [null, null];
       const like = p.q ? `%${p.q.replace(/[\\%_]/g, "\\$&")}%` : null;
       const by = { popular: "o.score", new: "extract(epoch from o.created_at)::bigint", rate: "o.public_bps" }[p.sort];
@@ -46,10 +35,18 @@ export async function publicRoutes(app: FastifyInstance) {
         and ($1::text is null or b.category = $1)
         and ($2::text is null or (b.name || ' ' || b.tagline) ilike $2 or o.title ilike $2)
         and ($3::bigint is null or (${by}, o.id) < ($3::bigint, $4::uuid))
-        order by ${by} desc, o.id desc limit 25`, [p.category ?? null, like, score, id]);
+        and ($5::text is null or b.campus_id = (select id from campuses where slug = $5))
+        order by ${by} desc, o.id desc limit 25`, [p.category ?? null, like, score, id, p.campus ?? null]);
       const items = rows.slice(0, 24), last = items.at(-1);
-      return { items: items.map(toOffer), next: rows.length > 24 ? Buffer.from(JSON.stringify([last.rank, last.id])).toString("base64url") : null };
+      // Paid places appear once, on the first page, and always say so.
+      const paid = p.cursor || p.q || p.sort !== "popular" ? [] : await q(pool, `select ${COLS} ${FROM} join promotions s on s.offer_id = o.id and now() between s.starts_at and s.ends_at where ${LIVE}
+        and ($1::text is null or b.category = $1) and ($2::text is null or b.campus_id = (select id from campuses where slug = $2)) order by s.starts_at limit 4`, [p.category ?? null, p.campus ?? null]);
+      return { sponsored: paid.map(toOffer), items: items.map(toOffer), next: rows.length > 24 ? Buffer.from(JSON.stringify([last.rank, last.id])).toString("base64url") : null };
     });
+  });
+  app.get("/v1/campuses", async (_req, reply): Promise<{ campuses: Campus[] }> => {
+    reply.header("cache-control", "public, max-age=60");
+    return { campuses: await q(pool, `select c.slug, c.name, c.city, (select count(distinct b.id) ${FROM} where ${LIVE} and b.campus_id = c.id) startups from campuses c order by 4 desc, c.name`) };
   });
   // Every open page polls this, so one query a second serves any number of viewers.
   let drops: { at: number; value: ReturnType<typeof listDrops> } | undefined;
@@ -64,13 +61,13 @@ export async function publicRoutes(app: FastifyInstance) {
   });
   app.get("/v1/brands/:slug", async (req, reply) => {
     const { slug } = z.object({ slug: z.string().max(80) }).parse(req.params);
-    const [b] = await q(pool, "select * from brands where slug = $1 and status = 'approved'", [slug]);
+    const [b] = await q(pool, "select b.*, (select name from campuses where id = b.campus_id) campus from brands b where slug = $1 and status = 'approved'", [slug]);
     if (!b) throw notFound("We couldn't find that startup.");
     const [offers, reviews] = await Promise.all([
       q(pool, `select ${COLS} ${FROM} where ${LIVE} and b.id = $1 order by o.member_bps desc`, [b.id]),
       q(pool, `select r.id, r.rating, r.body, r.reply, r.created_at "createdAt", c.number from reviews r join customers c on c.brand_id = r.brand_id and c.user_id = r.user_id where r.brand_id = $1 and not r.hidden order by r.created_at desc limit 20`, [b.id])]);
     reply.header("cache-control", "public, max-age=15, stale-while-revalidate=60");
-    return { brand: { id: b.id, ...brandCard(b), story: b.story, websiteUrl: b.website_url, photos: b.photos, traction: b.show_traction }, offers: offers.map(toOffer), reviews };
+    return { brand: { id: b.id, ...brandCard(b), story: b.story, websiteUrl: b.website_url, photos: b.photos, traction: b.show_traction, campus: b.campus }, offers: offers.map(toOffer), reviews };
   });
   // The page a founder can hand to an investor. Every number comes from orders we handled, not from the founder.
   app.get("/v1/brands/:slug/traction", async (req, reply): Promise<Traction> => {

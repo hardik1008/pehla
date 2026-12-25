@@ -12,8 +12,10 @@ export type Offer = {
   orderCapPaise: number; holdDays: number; endsAt: string | null; coupon: string | null;
   brand: { slug: string; name: string; tagline: string; category: Category; palette: number; photo: string | null; customers: number; rating: number | null; ratings: number; partner: boolean };
 };
-export type Page<T> = { items: T[]; next: string | null };
-export type Brand = Offer["brand"] & { id: string; story: string; websiteUrl: string; photos: string[]; traction: boolean };
+export type Page<T> = { items: T[]; next: string | null; sponsored?: T[] };
+export type Campus = { slug: string; name: string; city: string; startups: number };
+export type AdminCampus = Campus & { id: string; domains: string[]; people: number };
+export type Brand = Offer["brand"] & { id: string; story: string; websiteUrl: string; photos: string[]; traction: boolean; campus: string | null };
 export type Review = { id: string; rating: number; body: string; reply: string | null; createdAt: string; number: number };
 export type BrandPage = { brand: Brand; offers: Offer[]; reviews: Review[] };
 export type Traction = { brand: Offer["brand"]; orders: number; salesPaise: number; buyers: number; repeatBuyers: number; automatic: number; since: string | null; months: { month: string; orders: number; newCustomers: number }[] };
@@ -25,6 +27,17 @@ export type StudioOrders = { orders: { id: string; orderRef: string; amountPaise
 export type Business = { orders: number; salesPaise: number; cashbackPaise: number; feesPaise: number; buyers: number; tracked: number; repeatBuyers: number; buyersEver: number; storesLive: number; storesFailing: number; people: number; weeks: { week: string; salesPaise: number; buyers: number }[] };
 export type Conversion = { id: string; brandName: string; brandSlug: string; amountPaise: number; rewardPaise: number; role: "buyer" | "sharer"; status: "pending" | "confirmed" | "reversed"; confirmAt: string; createdAt: string; clickedAt: string; refundedPaise: number; orderRef: string };
 export type Payout = { id: string; amountPaise: number; upi: string; status: "requested" | "paid" | "failed"; createdAt: string };
+/** Why a person looks at a withdrawal before it's sent. */
+export const PAYOUT_FLAGS = { shared_upi: "Another account uses this UPI ID", large: "Large amount for one day", returns: "Half or more of their orders were returned", reports: "Three or more missing orders were approved without the store’s answer", sharing: "Sharing rewards come from only one or two people", blocked: "This account was blocked" } as const;
+export type PayoutFlag = keyof typeof PAYOUT_FLAGS;
+export type Topup = { id: string; amountPaise: number; status: "open" | "paid"; returnedPaise: number; createdAt: string };
+export type Growth = {
+  months: { month: string; orders: number; buyers: number; newBuyers: number; salesPaise: number; feesPaise: number; sponsoredPaise: number; costPaise: number }[];
+  /** `back[0]` is how many of them bought again the month after their first order. */
+  cohorts: { month: string; size: number; back: number[] }[];
+  ripeBuyers: number; cameBack: number; orders: number; tracked: number; selling: number; paidOnce: number; paidAgain: number;
+  campuses: { name: string; people: number; buyers: number; salesPaise: number }[];
+};
 export type Wallet = { pendingPaise: number; availablePaise: number; earnedPaise: number; minPayoutPaise: number; conversions: Conversion[]; payouts: Payout[] };
 
 export type Drop = { id: string; offerId: string; title: string; bps: number; publicBps: number; memberBps: number; slots: number; left: number; startsAt: string; endsAt: string; orderCapPaise: number; holdMinutes: number; brand: Offer["brand"] };
@@ -48,13 +61,17 @@ export type Studio = {
   missing: number;
   offers: StudioOffer[];
   drops: StudioDrop[];
+  promotions: { offerId: string; startsAt: string; endsAt: string; amountPaise: number }[];
+  pricing: { feeBps: number; promoDayPaise: number; promoPlaces: number; topups: boolean };
   daily: { day: string; clicks: number; orders: number; salesPaise: number }[];
 };
 export type AdminQueue = {
   brands: (Brand & { status: string; ownerEmail: string | null; fundsPaise: number; kind: "startup" | "partner"; creditPaise: number; connection: "setup" | "live" | "failing" | null; problem: string | null })[];
   missing: { id: string; brandName: string; orderRef: string; amountPaise: number; reason: string | null; createdAt: string; clickedAt: string; reports: number }[];
   offers: { id: string; title: string; brandName: string; landingUrl: string; memberBps: number; publicBps: number; sharerBps: number; budgetPaise: number }[];
-  payouts: (Payout & { email: string })[];
+  payouts: (Payout & { email: string; stage: "review" | "queued" | "sent" | "stuck"; flags: PayoutFlag[]; problem: string | null })[];
+  payoutMode: "manual" | "auto" | "paused";
+  alerts: { key: string; title: string; detail: string; times: number; firstAt: string; lastAt: string }[];
   drops: { id: string; brandName: string; offerTitle: string; bps: number; slots: number; startsAt: string; endsAt: string; fundsPaise: number; maxCostPaise: number }[];
   revenuePaise: number;
   deadDeliveries: number;

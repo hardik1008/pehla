@@ -15,12 +15,15 @@ import { communityRoutes } from "./routes/community";
 import { connectRoutes } from "./routes/connect";
 import { brandApiRoutes } from "./routes/brand-api";
 import { publicRoutes } from "./routes/public";
+import { raise } from "./ops";
+import { growthRoutes } from "./routes/growth";
+import { razorpayRoutes } from "./routes/razorpay";
 import { studioRoutes } from "./routes/studio";
 import { userRoutes } from "./routes/user";
 import { whatsappRoutes } from "./routes/whatsapp";
 
 // The database is overloaded, restarting or out of reach. Orders and withdrawals carry their own id, so sending one again is safe.
-const BUSY = new Set(["40P01", "40001", "57014", "55P03", "53300", "57P01", "57P02", "57P03", "ECONNREFUSED", "ECONNRESET"]);
+const BUSY = new Set(["40P01", "40001", "57014", "55P03", "53300", "57P01", "57P02", "57P03", "ECONNREFUSED", "ECONNRESET", "ENOTFOUND", "EAI_AGAIN", "ETIMEDOUT", "EHOSTUNREACH"]);
 export async function buildApp() {
   const app = Fastify({
     trustProxy: (_ip: string, hop: number) => hop < config.TRUST_PROXY_HOPS, bodyLimit: 64 * 1024,
@@ -55,6 +58,7 @@ export async function buildApp() {
     if (e.code === "22021" || e.code === "22P05") return reply.code(400).send({ code: "invalid", message: "That has a character we can’t save. Remove it and try again." });
     req.log.error(e);
     if (BUSY.has(e.code) || /timeout exceeded when trying to connect|Connection terminated/.test(e.message)) return reply.code(503).header("retry-after", "2").send({ code: "busy", message: "We’re very busy right now. Try again in a moment." });
+    raise(`error:${req.method} ${req.routeOptions.url}`, "Requests are failing", `${req.method} ${req.routeOptions.url}: ${e.code ?? e.name}`);
     return reply.code(500).send({ code: "server", message: "Something went wrong on our side. Try again in a moment." });
   });
   app.get("/healthz", { config: { rateLimit: false } }, async () => ({ ok: true }));
@@ -63,6 +67,8 @@ export async function buildApp() {
   await app.register(accountRoutes);
   await app.register(userRoutes);
   await app.register(whatsappRoutes);
+  await app.register(razorpayRoutes);
+  await app.register(growthRoutes);
   await app.register(studioRoutes);
   await app.register(connectRoutes);
   await app.register(communityRoutes);

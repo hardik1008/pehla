@@ -10,7 +10,8 @@ import { sha256 } from "../crypto";
 import { pool, q, tx } from "../db";
 import { bad, conflict, HttpError, notFound } from "../errors";
 import { decideMissing } from "../missing";
-import { categoryId, clearFeedCache } from "./public";
+import { categoryId } from "./public";
+import { clearFeedCache } from "../feed-cache";
 import { link, myBrand } from "./studio";
 import { perPerson } from "./user";
 

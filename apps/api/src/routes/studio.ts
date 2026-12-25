@@ -1,5 +1,5 @@
 import type { FastifyInstance } from "fastify";
-import type { Studio, StudioDrop } from "@pehla/shared";
+import type { Studio, StudioDrop, Topup } from "@pehla/shared";
 import { z } from "zod";
 import { requireUser } from "../auth";
 import { config, isProd } from "../config";
@@ -7,7 +7,11 @@ import { token } from "../crypto";
 import { pool, q } from "../db";
 import { bad, conflict, notFound } from "../errors";
 import { balance } from "../ledger";
-import { categoryId, clearFeedCache } from "./public";
+import { checkTopup, promote, startTopup } from "../money";
+import { PayError, topupsOn } from "../razorpay";
+import { perPerson } from "./user";
+import { categoryId } from "./public";
+import { clearFeedCache } from "../feed-cache";
 
 export const link = z.string().trim().max(500).refine((s) => { try { const u = new URL(s); return u.protocol === "https:" || (!isProd && u.protocol === "http:"); } catch { return false; } }, "Enter a full link that starts with https://");
 const text = (min: number, max: number, what: string) => z.string().trim().min(min, `${what} is too short.`).max(max, `${what} can be at most ${max} characters.`);
@@ -24,6 +28,7 @@ const NewOffer = z.object({
   .refine((o) => o.memberBps + o.sharerBps + config.platformBps <= 9000, `Cashback, sharing and our ${config.platformBps / 100}% fee can’t add up to more than 90%.`)
   .refine((o) => !o.endsAt || Date.parse(o.endsAt) > Date.now(), "The end date has passed.");
 
+const pricing = { feeBps: config.platformBps, promoDayPaise: config.PROMO_DAY_PAISE, promoPlaces: config.PROMO_PLACES, topups: topupsOn };
 const NewDrop = z.object({ offerId: z.uuid(), bps: bps("Drop cashback", 100), slots: z.number().int().min(5, "Offer at least 5 places.").max(1000, "Offer at most 1,000 places."), startsAt: z.iso.datetime().transform((s) => new Date(s)), endsAt: z.iso.datetime().transform((s) => new Date(s)) })
   .refine((d) => +d.startsAt > Date.now() - 60_000, "The start time has passed.")
   .refine((d) => { const h = (+d.endsAt - +d.startsAt) / 3600_000; return h >= 0.25 && h <= 168; }, "A drop lasts between 15 minutes and 7 days.");
@@ -38,8 +43,8 @@ export async function studioRoutes(app: FastifyInstance) {
   app.get("/v1/studio", async (req): Promise<Studio> => {
     const u = await requireUser(req);
     const [b] = await q(pool, "select * from brands where owner_id = $1", [u.id]);
-    if (!b) return { brand: null, offers: [], daily: [], drops: [], missing: 0 };
-    const [fundsPaise, offers, daily, drops, [m]] = await Promise.all([
+    if (!b) return { brand: null, offers: [], daily: [], drops: [], missing: 0, promotions: [], pricing };
+    const [fundsPaise, offers, daily, drops, [m], promotions] = await Promise.all([
       balance(pool, "brand_funds", b.id),
       q(pool, `select o.id, o.title, o.details, o.public_bps "publicBps", o.member_bps "memberBps", o.sharer_bps "sharerBps", o.order_cap_paise "orderCapPaise", o.hold_days "holdDays", o.ends_at "endsAt", o.coupon,
           o.status, o.landing_url "landingUrl", o.budget_paise "budgetPaise", o.spent_paise "spentPaise",
@@ -55,14 +60,37 @@ export async function studioRoutes(app: FastifyInstance) {
       q<StudioDrop>(pool, `select d.id, o.title "offerTitle", d.user_bps bps, d.slots, d.taken, d.starts_at "startsAt", d.ends_at "endsAt", d.status, (select count(*) from claims c where c.drop_id = d.id and c.status = 'ordered') orders,
         (select count(*) from drop_reminders r where r.drop_id = d.id) reminders from drops d join offers o on o.id = d.offer_id where o.brand_id = $1 order by d.starts_at desc limit 20`, [b.id]),
       q(pool, "select count(*) n from missing_orders where brand_id = $1 and status = 'open'", [b.id]),
+      q(pool, `select p.offer_id "offerId", p.starts_at "startsAt", p.ends_at "endsAt", p.amount_paise "amountPaise" from promotions p join offers o on o.id = p.offer_id where o.brand_id = $1 order by p.starts_at desc limit 20`, [b.id]),
     ]);
-    return { brand: { id: b.id, slug: b.slug, name: b.name, tagline: b.tagline, story: b.story, category: b.category, palette: b.palette, websiteUrl: b.website_url, status: b.status, fundsPaise, photo: b.photos[0] ?? null, photos: b.photos, customers: b.customers, rating: b.rating_count ? Math.round((b.rating_sum / b.rating_count) * 10) / 10 : null, ratings: b.rating_count, partner: false, traction: b.show_traction }, offers, daily, drops, missing: m.n };
+    return { brand: { id: b.id, slug: b.slug, name: b.name, tagline: b.tagline, story: b.story, category: b.category, palette: b.palette, websiteUrl: b.website_url, status: b.status, fundsPaise, photo: b.photos[0] ?? null, photos: b.photos, customers: b.customers, rating: b.rating_count ? Math.round((b.rating_sum / b.rating_count) * 10) / 10 : null, ratings: b.rating_count, partner: false, traction: b.show_traction, campus: null }, offers, daily, drops, missing: m.n, promotions, pricing };
+  });
+  // ---------- Money in ----------
+  app.get("/v1/studio/topups", async (req): Promise<{ topups: Topup[] }> => {
+    const b = await myBrand((await requireUser(req)).id);
+    return { topups: await q(pool, `select id, amount_paise "amountPaise", status, returned_paise "returnedPaise", created_at "createdAt" from topups where brand_id = $1 and status <> 'closed' order by created_at desc limit 20`, [b.id]) };
+  });
+  app.post("/v1/studio/topups", perPerson(10), async (req) => {
+    const u = await requireUser(req), b = await myBrand(u.id);
+    const { amountPaise } = z.object({ amountPaise: z.number().int().min(500_00, "Add at least ₹500.").max(5_00_000_00, "Add at most ₹5,00,000 at a time.") }).parse(req.body);
+    return startTopup(b.id, u.id, amountPaise);
+  });
+  app.post("/v1/studio/topups/:id/check", perPerson(30), async (req) => {
+    const b = await myBrand((await requireUser(req)).id), { id } = z.object({ id: z.uuid() }).parse(req.params);
+    if (!(await q(pool, "select 1 from topups where id = $1 and brand_id = $2", [id, b.id])).length) throw notFound();
+    // If they can't be reached right now, the founder just sees "waiting", and our own check follows up.
+    return { status: await checkTopup(id).catch((e) => { if (e instanceof PayError) return "open"; throw e; }) };
+  });
+  app.post("/v1/studio/promote", perPerson(10), async (req) => {
+    const b = await myBrand((await requireUser(req)).id), p = z.object({ offerId: z.uuid(), days: z.number().int().min(1).max(30) }).parse(req.body);
+    await promote(b.id, p.offerId, p.days);
+    return { ok: true };
   });
   app.post("/v1/studio/brand", async (req) => {
     const u = await requireUser(req), b = NewBrand.parse(req.body);
+    // Their campus follows their verified email, never what they type.
     const base = b.name.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "startup";
     for (const slug of [base, `${base}-${token(3).toLowerCase().replace(/[^a-z0-9]/g, "x")}`]) {
-      const [r] = await q(pool, `insert into brands (owner_id, slug, name, tagline, story, category, palette, website_url) values ($1,$2,$3,$4,$5,$6,$7,$8) on conflict do nothing returning id`,
+      const [r] = await q(pool, `insert into brands (owner_id, slug, name, tagline, story, category, palette, website_url, campus_id) values ($1,$2,$3,$4,$5,$6,$7,$8,(select campus_id from users where id = $1)) on conflict do nothing returning id`,
         [u.id, slug, b.name, b.tagline, b.story, b.category, b.palette, b.websiteUrl]);
       if (r) return { id: r.id };
       if ((await q(pool, "select 1 from brands where owner_id = $1", [u.id])).length) break;

@@ -21,8 +21,8 @@ export function Matchbox({ brand: b, number }: { brand: Pick<BrandCard, "categor
 const STAR = "M12 2.6l2.9 6 6.5.9-4.7 4.6 1.1 6.5L12 17.5l-5.8 3.1 1.1-6.5L2.6 9.5l6.5-.9z";
 export const Star = ({ size = 16 }: { size?: number }) => <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" aria-hidden><path d={STAR} /></svg>;
 export const Rating = ({ brand: b, count }: { brand: BrandCard; count?: boolean }) => b.rating ? <span className="stars"><Star /><span className="sr">Rated </span>{b.rating}{count && <span className="soft"> from {b.ratings} buyers</span>}</span> : null;
-export function OfferCard({ offer: o, eager }: { offer: Offer; eager?: boolean }) {
-  return <article className="card"><div className="pic"><Photo brand={o.brand} eager={eager} /></div><Save slug={o.brand.slug} name={o.brand.name} />
+export function OfferCard({ offer: o, eager, sponsored }: { offer: Offer; eager?: boolean; sponsored?: boolean }) {
+  return <article className="card"><div className="pic"><Photo brand={o.brand} eager={eager} /></div>{sponsored && <span className="ad">Sponsored</span>}<Save slug={o.brand.slug} name={o.brand.name} />
     <h3><Link href={`/b/${o.brand.slug}`}>{o.brand.name}</Link><Rating brand={o.brand} /></h3><p>{o.brand.tagline}</p>
     <p className="rate"><strong>{pct(o.publicBps)} back</strong>{o.memberBps > o.publicBps && <span>{pct(o.memberBps)} on campus</span>}</p></article>;
 }

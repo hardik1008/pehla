@@ -13,7 +13,7 @@ import { pool, q } from "../src/db";
 import { migrate } from "../src/migrate";
 import { settleOverdue } from "../src/missing";
 import { confirmDue } from "../src/rewards";
-import { clearFeedCache } from "../src/routes/public";
+import { clearFeedCache } from "../src/feed-cache";
 
 let app: FastifyInstance, site: http.Server, SITE: string, page: (req: http.IncomingMessage, res: http.ServerResponse) => void;
 const ok = (_: any, res: http.ServerResponse) => { res.end("<html>Shop</html>"); };
