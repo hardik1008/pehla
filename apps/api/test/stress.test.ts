@@ -167,6 +167,39 @@ test("hiding a review while it is being rewritten never jams", async () => {
     expect(rs.filter((r) => r.statusCode >= 500)).toEqual([]); await sound(); await pool.query("delete from reviews"); await pool.query("update brands set rating_sum = 0, rating_count = 0");
   }
 });
+/** Retries hide deadlocks, but each one costs a second. The database counts them. */
+const deadlocks = async () => { await new Promise((r) => setTimeout(r, 1200)); return (await q(pool, "select deadlocks::int n from pg_stat_database where datname = current_database()"))[0].n as number; };
+test("reporting and approving a missing order while it is being recorded never jams", async () => {
+  const before = await deadlocks(), me = await login(), clickId = await visit(me), hold = await pool.connect();
+  try {
+    // Keep the startup's funds locked, so the order stops halfway while the rest happens.
+    await hold.query("begin"); await hold.query("select 1 from accounts where kind = 'brand_funds' and owner_id = $1 for update", [s.brandId]);
+    const wait = (ms: number) => new Promise((r) => setTimeout(r, ms)), order = api("/v1/orders", { clickId, orderId: "w1", amountPaise: 500_00 }); await wait(200);
+    const report = me.call("POST", "/v1/missing", { clickId, orderRef: "#w2", amountPaise: 900_00 }); await wait(200);
+    const [m] = await q(pool, "select id from missing_orders where click_id = $1", [clickId]), decide = m && s.founder.call("POST", `/v1/studio/missing/${m.id}`, { approve: true }); await wait(200);
+    await hold.query("commit"); for (const r of await Promise.all([order, report, decide])) expect(r?.statusCode ?? 200).toBeLessThan(500);
+  } finally { hold.release(); }
+  await sound(); expect(await deadlocks() - before).toBe(0);
+});
+test("one refund sent for two orders at once counts once", async () => {
+  const me = await login(), ids = ["d1", "d2"]; for (const orderId of ids) await api("/v1/orders", { clickId: await visit(me), orderId, amountPaise: 500_00 });
+  const [{ id }] = await q(pool, "select id from conversions where external_id = 'd2' and brand_id = $1", [s.brandId]), hold = await pool.connect();
+  try {
+    // Both have checked that the refund is new before either is saved.
+    await hold.query("begin"); await hold.query("insert into refunds (brand_id, refund_id, conversion_id, amount_paise) values ($1,'same',$2,10000)", [s.brandId, id]);
+    const r = api("/v1/orders/refund", { orderId: "d1", refundId: "same", amountPaise: 100_00 }); await new Promise((ok) => setTimeout(ok, 200)); await hold.query("commit"); expect((await r).statusCode).toBe(200);
+  } finally { hold.release(); }
+  expect(await pending(me)).toBe(100_00); await sound();
+});
+test("many first releases at once never jam", async () => {
+  const before = await deadlocks();
+  for (let i = 0; i < 6; i++) {
+    const people = await Promise.all(Array.from({ length: 12 }, () => login()));
+    await Promise.all(people.map(async (p, k) => api("/v1/orders", { clickId: await visit(p, people[(k + 5) % 12]!.user.refCode), orderId: `f${i}-${k}`, amountPaise: 500_00 })));
+    await pool.query("update conversions set confirm_at = now() where status = 'pending'"); await Promise.all(Array.from({ length: 6 }, () => confirmDue(3)));
+  }
+  await sound(); expect(await deadlocks() - before).toBe(0);
+}, 30_000);
 test("money chaos: thousands of clashing actions, and every paisa still adds up", async () => {
   const shops = [s, await open("api", 300_00), await open("api", 5_000_00)], people = await Promise.all(Array.from({ length: 40 }, () => login()));
   for (const x of shops) { const at = (m: number) => new Date(Date.now() + m * 60_000).toISOString(); const d = (await x.founder.call("POST", "/v1/studio/drops", { offerId: x.offerId, bps: 4000, slots: 8, startsAt: at(0), endsAt: at(600) })).json().id; await admin.call("POST", `/v1/admin/drops/${d}/status`, { status: "approved" }); (x as any).drop = d; }
@@ -183,12 +216,13 @@ test("money chaos: thousands of clashing actions, and every paisa still adds up"
     [2, async () => { const me = one(people), key = randomUUID(); (await Promise.all([1, 2].map(() => me.call("POST", "/v1/payouts", { amountPaise: 100_00 + rnd(50_00), upi: "me@bank" }, { "idempotency-key": key })))).forEach((r) => note("withdraw", r)); }],
     [1, async () => { const { payouts } = (await admin.call("GET", "/v1/admin/queue")).json(); if (payouts.length) note("settle", await admin.call("POST", `/v1/admin/payouts/${one<any>(payouts).id}/settle`, { status: one(["paid", "failed"]), reference: `REF${rnd(1e9)}` })); }],
     [1, async () => note("fund", await admin.call("POST", `/v1/admin/brands/${one(shops).brandId}/funds`, { amountPaise: 1 + rnd(500_00), reference: `F${rnd(50)}xxxx` }))],
-    [1, async () => { await pool.query("update conversions set confirm_at = now() where status = 'pending' and random() < 0.3"); await Promise.all([confirmDue(), confirmDue()]); }],
-    [1, async () => { await pool.query("update claims set expires_at = now() - interval '1 hour' where status = 'held' and random() < 0.3"); await Promise.all([releaseExpiredClaims(), releaseExpiredClaims()]); }],
-    [1, async () => { await pool.query("update missing_orders set decide_by = now() where random() < 0.3"); await Promise.all([settleOverdue(), settleOverdue(), deliverInApp()]); }],
+    [1, async () => { await pool.query("update conversions set confirm_at = now() where id in (select id from conversions where status = 'pending' and random() < 0.3 for update skip locked)"); await Promise.all([confirmDue(), confirmDue()]); }],
+    [1, async () => { await pool.query("update claims set expires_at = now() - interval '1 hour' where id in (select id from claims where status = 'held' and random() < 0.3 for update skip locked)"); await Promise.all([releaseExpiredClaims(), releaseExpiredClaims()]); }],
+    [1, async () => { await pool.query("update missing_orders set decide_by = now() where id in (select id from missing_orders where random() < 0.3 for update skip locked)"); await Promise.all([settleOverdue(), settleOverdue(), deliverInApp()]); }],
   ];
-  const clash = (e: any) => { if (e.code !== "40P01") throw e; }; // only the test's own bulk edits may lose a clash
+  const before = await deadlocks();
   const bag = acts.flatMap(([w, f]) => Array<typeof f>(w).fill(f));
-  await Promise.all(Array.from({ length: 30 }, async () => { for (let i = 0; i < 100; i++) await one(bag)().catch(clash); }));
+  await Promise.all(Array.from({ length: 30 }, async () => { for (let i = 0; i < 100; i++) await one(bag)(); }));
   expect(orders.length).toBeGreaterThan(400); expect(codes[200]).toBeGreaterThan(400); await sound();
+  expect(await deadlocks() - before).toBe(0);
 }, 90_000);

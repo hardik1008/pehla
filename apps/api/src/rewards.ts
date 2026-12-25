@@ -56,8 +56,9 @@ export async function recordOrder(brandId: string, input: { clickId: string; ord
     const [k] = await q(c, `select *, created_at > coalesce($4, now()) - make_interval(days => $3) as fresh from clicks where id = $1 and brand_id = $2 and not is_test`,
       [input.clickId, brandId, config.attributionDays, how.asOf ?? null]);
     if (!k) throw notFound("Unknown click id for this brand.");
-    // Taken first, because deciding a missing order locks it before touching money too.
-    await c.query("select 1 from missing_orders where click_id = $1 and status in ('open','escalated') for update", [k.id]);
+    // Taken first, so nobody can report this visit's order as missing while we are recording it.
+    await lockVisit(c, k.id);
+    const reports = (await q(c, "select id from missing_orders where click_id = $1 and status in ('open','escalated') for update", [k.id])).map((m) => m.id);
     await lockOrder(c, brandId, input.orderId);
     const existing = async () => {
       const [old] = await q(c, "select id, status, amount_paise, click_id from conversions where brand_id = $1 and external_id = $2", [brandId, input.orderId]);
@@ -112,13 +113,15 @@ export async function recordOrder(brandId: string, input: { clickId: string; ord
       if (n) await c.query("update brands set customers = customers + 1 where id = $1", [brandId]);
     }
     if (how.source !== "missing") {
-      await c.query("update missing_orders set status = 'approved', decided_at = now() where click_id = $1 and status in ('open','escalated')", [k.id]);
+      await c.query("update missing_orders set status = 'approved', decided_at = now() where id = any($1) and status in ('open','escalated')", [reports]);
       await heardFrom(c, brandId);
     }
     return { id: v.id as string, status: (await applyEarly(c, brandId, input.orderId, how.at)) ?? (v.status as string), duplicate: false };
   };
   return how.c ? run(how.c) : tx(run);
 }
+/** Reports, decisions and orders from one visit wait for each other. Take this before any row. */
+export const lockVisit = (c: PoolClient, clickId: string) => c.query("select pg_advisory_xact_lock(hashtextextended($1, 17))", [clickId]);
 /** Everything about one order happens one at a time, even before we have a row to lock. */
 const lockOrder = (c: PoolClient, brandId: string, orderId: string) => c.query("select pg_advisory_xact_lock(hashtextextended($1, 13))", [`${brandId}:${orderId}`]);
 /** `keep` holds on to a return for an order we haven't heard of yet. `at` is when the store says it changed. */
@@ -153,7 +156,8 @@ export async function refundOrder(brandId: string, r: { orderId: string; refundI
     if (refunded === v.amount_paise) return reverseOrder(brandId, r.orderId, { c }); // nothing kept: the same as cancelling
     const s = splitOrder(v.amount_paise - refunded, { userBps: v.user_bps, sharerBps: v.sharer_bps, platformBps: v.platform_bps, orderCapPaise: v.order_cap_paise });
     const back = { user: v.cashback_paise - s.cashback, sharer: v.sharer_paise - s.sharer, platform: v.platform_paise - s.platform }, cost = back.user + back.sharer + back.platform;
-    await c.query("insert into refunds (brand_id, refund_id, conversion_id, amount_paise) values ($1,$2,$3,$4)", [brandId, r.refundId, v.id, r.amountPaise]);
+    // The same refund, sent for another order at the same moment, may have got here first.
+    if (!(await c.query("insert into refunds (brand_id, refund_id, conversion_id, amount_paise) values ($1,$2,$3,$4) on conflict do nothing", [brandId, r.refundId, v.id, r.amountPaise])).rowCount) return { id: v.id, status: v.status };
     await c.query("update conversions set refunded_paise = $2, cashback_paise = $3, sharer_paise = $4, platform_paise = $5 where id = $1", [v.id, refunded, s.cashback, s.sharer, s.platform]);
     await post(c, `refund:${brandId}:${r.refundId}`, [
       { kind: "user_pending", owner: v.user_id, amount: -back.user }, { kind: "user_pending", owner: v.sharer_id, amount: -back.sharer },
@@ -190,6 +194,9 @@ export async function reverseOrder(brandId: string, orderId: string, how: Return
 
 /** Releases cashback whose return window has passed. Many workers can run this at once. */
 export async function confirmDue(limit = 200): Promise<number> {
+  // Someone's first release needs a new account. Made beforehand, so the batch below can lock every wallet at once.
+  await pool.query(`insert into accounts (kind, owner_id) select distinct 'user_available', o from conversions v cross join lateral unnest(array[v.user_id, v.sharer_id]) o
+    where v.status = 'pending' and v.confirm_at <= now() and o is not null and not exists (select 1 from accounts a where a.kind = 'user_available' and a.owner_id = o) order by 2 on conflict do nothing`);
   return tx(async (c) => {
     // A brand that is in debt must top up before its cashback is released: we never pay out money we haven't received.
     const due = await q(c, `

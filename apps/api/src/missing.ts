@@ -2,13 +2,14 @@ import { config } from "./config";
 import { pool, q, tx } from "./db";
 import { bad, conflict, HttpError, notFound } from "./errors";
 import { emit } from "./events";
-import { recordOrder } from "./rewards";
+import { lockVisit, recordOrder } from "./rewards";
 export const ANSWER_HOURS = 72;
 /** "I ordered, but nothing showed up." If the startup doesn't answer in time, the shopper wins. */
 export async function reportMissing(userId: string, i: { clickId: string; orderRef: string; amountPaise: number }) {
   return tx(async (c) => {
     // One at a time per person, so the limits below can't be raced.
     await c.query("select pg_advisory_xact_lock(hashtextextended($1, 11))", [userId]);
+    await lockVisit(c, i.clickId);
     const [k] = await q(c, `select k.*, b.name, b.owner_id, k.created_at > now() - make_interval(days => $3) fresh, exists (select 1 from conversions v where v.click_id = k.id and v.external_id = $4) tracked,
         -- The store may number it differently and leave delivery out of the price.
         exists (select 1 from conversions v where v.click_id = k.id and v.amount_paise between $5 * 0.7 and $5) same
@@ -31,6 +32,8 @@ export async function reportMissing(userId: string, i: { clickId: string; orderR
 type By = { ownerOf: string } | { admin: string } | { auto: true };
 export async function decideMissing(id: string, approve: boolean, reason: string | null, by: By) {
   await tx(async (c) => {
+    const [at] = await q(c, "select click_id from missing_orders where id = $1", [id]);
+    if (at) await lockVisit(c, at.click_id);
     const [m] = await q(c, "select m.*, b.name, k.created_at clicked from missing_orders m join brands b on b.id = m.brand_id join clicks k on k.id = m.click_id where m.id = $1 for update of m", [id]);
     if (!m || ("ownerOf" in by && by.ownerOf !== m.brand_id)) throw notFound();
     if (m.status !== ("admin" in by ? "escalated" : "open")) throw conflict("decided", "This one has already been decided.");

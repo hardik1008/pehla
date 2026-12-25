@@ -78,6 +78,7 @@ export async function communityRoutes(app: FastifyInstance) {
   app.post("/v1/account/delete", async (req, reply) => {
     const { user: u } = await requireConfirmed(req), { lose } = z.object({ lose: z.number().int().min(0) }).parse(req.body);
     await tx(async (c) => {
+      await c.query("update missing_orders set status = 'closed', reason = 'Account deleted' where user_id = $1 and status in ('open','escalated')", [u.id]);
       const accounts = await q(c, "select balance_paise b from accounts where owner_id = $1 and kind in ('user_pending','user_available') order by kind for update", [u.id]);
       if ((await q(c, "select 1 from brands where owner_id = $1", [u.id])).length) throw conflict("has_startup", "You have a startup on Pehla. Contact us and we’ll close both together.");
       if ((await q(c, "select 1 from payouts where user_id = $1 and status = 'requested'", [u.id])).length) throw conflict("payout_waiting", "A withdrawal is still on its way. Delete your account once it arrives.");
@@ -86,7 +87,6 @@ export async function communityRoutes(app: FastifyInstance) {
       if (now !== lose) throw conflict("balance_changed", "Your balance just changed. Check it and confirm again.");
       for (const t of ["sessions", "passkeys", "devices", "notifications", "saves", "push_muted", "drop_reminders", "auth_challenges"]) await c.query(`delete from ${t} where user_id = $1`, [u.id]);
       await c.query("update reviews set body = '' where user_id = $1", [u.id]);
-      await c.query("update missing_orders set status = 'closed', reason = 'Account deleted' where user_id = $1 and status in ('open','escalated')", [u.id]);
       await c.query("update users set email = null, phone = null, whatsapp_at = null, name = 'Deleted', is_member = false, campus_id = null, role = 'user', ref_code = 'x' || id, deleted_at = now() where id = $1", [u.id]);
     });
     clearSession(reply);
