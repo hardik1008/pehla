@@ -1,0 +1,50 @@
+// Runs the main journey against a seeded development server: node e2e/smoke.mjs [screenshot dir]
+import { createRequire } from "node:module";
+const { chromium } = createRequire(import.meta.url)("playwright");
+const dir = process.argv[2], base = process.env.BASE_URL ?? "http://localhost:3000", problems = [];
+const browser = await chromium.launch();
+async function open(width, height, colorScheme = "light") {
+  const ctx = await browser.newContext({ viewport: { width, height }, colorScheme }), page = await ctx.newPage(); page.setDefaultTimeout(8000);
+  page.on("pageerror", (e) => problems.push(`${page.url()} ${e.message}`));
+  page.on("console", (m) => { if (m.type() === "error") problems.push(`${page.url()} ${m.text()}`); });
+  const shot = async (name, full = false) => {
+    const wide = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+    if (wide > 0) problems.push(`${name}: scrolls sideways by ${wide}px`);
+    if (dir) { await page.waitForTimeout(350); await page.screenshot({ path: `${dir}/${name}.png`, fullPage: full }); }
+  };
+  const login = async (email) => {
+    await page.getByLabel("Email", { exact: true }).fill(email); await page.getByRole("button", { name: "Email me a code" }).click();
+    const code = (await page.getByText("Development only").textContent()).match(/\d{6}/)[0];
+    await page.getByLabel("Code").fill(code); await page.locator("form .btn").click();
+  };
+  return { page, shot, login };
+}
+const d = await open(1280, 860);
+await d.page.goto(base); await d.shot("home", true);
+await d.page.getByRole("link", { name: /Kavach Skin/ }).first().click(); await d.page.waitForURL("**/b/kavach-skin");
+await d.page.getByRole("button", { name: /Sign in and get 15% back/ }).click(); await d.shot("login");
+await d.login("student@campus.example"); await d.page.waitForURL("**/b/kavach-skin");
+await d.page.getByRole("button", { name: "Shop and get 25% back" }).waitFor(); await d.shot("brand", true);
+await d.page.getByRole("button", { name: "Shop and get 25% back" }).click();
+await d.page.getByRole("button", { name: /Place order/ }).click(); await d.page.getByRole("link", { name: "See your wallet" }).click();
+await d.page.getByText("₹162.25").first().waitFor(); await d.shot("wallet", true);
+await d.page.getByLabel("Amount in rupees").fill("100"); await d.page.getByLabel("UPI ID").fill("student@bank");
+await d.page.getByRole("button", { name: "Withdraw" }).click(); await d.page.getByText("on its way").waitFor();
+
+const f = await open(1280, 860);
+await f.page.goto(`${base}/login?next=/studio`); await f.login("founder@campus.example"); await f.page.waitForURL("**/studio");
+await f.page.getByText("Funds left").waitFor(); await f.shot("studio", true);
+await f.page.getByRole("button", { name: "New offer" }).click(); await f.page.getByLabel("Title").fill("Festival cashback"); await f.page.getByLabel("Link shoppers land on").fill("http://localhost:3000/demo-store?x=1");
+await f.shot("offer-form", true); await f.page.getByRole("button", { name: "Send for review" }).click(); await f.page.getByText(/In review/).first().waitFor();
+
+const a = await open(1280, 860);
+await a.page.goto(`${base}/login?next=/admin`); await a.login("admin@campus.example"); await a.page.getByText("Festival cashback").waitFor(); await a.shot("admin", true);
+
+const m = await open(390, 844);
+await m.page.goto(base); await m.shot("m-home", true); await m.page.goto(`${base}/b/tapri-labs`); await m.shot("m-brand", true);
+await m.page.goto(`${base}/login?next=/studio`); await m.login(`new${Date.now()}@mail.example`); await m.page.getByText("List your startup").first().waitFor(); await m.shot("m-setup", true);
+await m.page.goto(`${base}/wallet`); await m.page.getByText("Your first cashback").waitFor(); await m.shot("m-wallet", true);
+const k = await open(1280, 860, "dark"); await k.page.goto(base); await k.shot("dark-home", true);
+await browser.close();
+console.log(problems.length ? problems.join("\n") : "Smoke test passed: no errors, no sideways scroll.");
+process.exit(problems.length ? 1 : 0);

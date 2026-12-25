@@ -1,0 +1,8 @@
+# Local Postgres only: docker compose up -d
+services:
+  db:
+    image: postgres:17
+    environment: { POSTGRES_DB: pehla, POSTGRES_HOST_AUTH_METHOD: trust }
+    ports: ["127.0.0.1:5432:5432"]
+    volumes: ["db:/var/lib/postgresql/data"]
+volumes: { db: {} }

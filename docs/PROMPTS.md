@@ -1,0 +1,78 @@
+# Prompt pack
+
+Give these to Claude Code one at a time, in order. Commit after each. `CLAUDE.md` holds the standing rules, so the prompts don't repeat them.
+
+**Prompts 1 to 7 are already built in this repository.** Keep them to rebuild from scratch or to explain the product. **Start from prompt 8.**
+
+Add this to the end of any prompt:
+
+> Read CLAUDE.md and the code this touches first. If a product decision is missing, ask me before coding. Finish the feature completely, test it, run it, and tell me plainly what you could not verify.
+
+## Built
+
+### 1. Product and architecture
+> Design a cashback marketplace where startups from our campus sell to students and the public. Three audiences: shoppers who want money back, founders who want customers, and admins who approve and pay. Shoppers click through to the startup's own store, the store's server reports the order, and cashback unlocks after the return window. Verified campus emails get a higher rate. Anyone can share a link and earn when a friend buys. Startups prepay, so we never owe money we haven't received. Choose the simplest architecture that is correct with money and can grow. Write down the decisions, the money flows and what you are leaving out.
+
+### 2. Ledger and schema
+> Build the PostgreSQL schema and a double-entry ledger in integer paise. The database must reject unbalanced journals, edits to entries, and negative user balances. Copy offer terms onto each click. Prove with tests that twenty parallel copies of one order pay once, parallel withdrawals can't overspend, returns undo exactly, and concurrent releases don't deadlock.
+
+### 3. API
+> Build the Fastify API: email code login, public offer feed with search and cursor paging, clicks, wallet, withdrawals with idempotency keys, founder studio, admin queue, and an HMAC-signed order API for stores. Add rate limits, origin checks, revocable sessions, health checks and clean shutdown. Test that people can only reach what is theirs.
+
+### 4. Visual identity
+> Give the product its own look, inspired by Indian matchbox labels: flat poster colours, sunbursts, bordered labels, chunky lettering. Generate a label for every startup from its category and colour, so a founder with no designer still looks great. Use the same artwork on web and mobile. Avoid generic gradients and dashboard tiles.
+
+### 5. Web app
+> Build the Next.js web app: discover, startup page with a live "spend this, get this back" calculator, login, wallet and withdrawals, founder studio with charts and a cost preview, and admin. Public pages render on the server. Cover loading, empty, error, dark mode, keyboard use and 390px phones.
+
+### 6. Mobile app
+> Build the Expo app for iOS and Android with discover, startup, login, wallet and profile. Reuse the shared client, money maths and artwork. Store the session in the Keychain or Keystore. Add haptics, pull to refresh, native sharing and safe retries.
+
+### 7. Delivery basics
+> Add Dockerfiles, CI, sample data, a browser test of the full journey, a store integration guide and a README that gets a new developer running in five minutes.
+
+## Next: needed before real money
+
+### 8. Hosting
+> Deploy a staging and a production copy to [your host]. Use managed PostgreSQL with point-in-time recovery, and practise one restore. Run migrations before each release. Set `TRUST_PROXY_HOPS` to match the real proxy chain and verify it can't be spoofed. Configure [email provider] and test that login codes reach Gmail and our campus inbox.
+
+### 9. Startup top-ups
+> Let founders add funds through [Razorpay or Cashfree] in the studio. Credit the ledger only from a verified webhook, once per payment id, and handle late, repeated and out-of-order webhooks. Support refunds of unused funds. Add a daily job that compares gateway settlements with the ledger and alerts on any difference.
+
+### 10. Automatic UPI payouts
+> Send withdrawals through [payout provider]. Verify the UPI ID before the first payout. Keep the statuses requested, processing, paid and failed. A timeout means "unknown", never "failed", so check with the provider before retrying. Hold unusual withdrawals for admin review.
+
+### 11. Compliance
+> Our lawyer and accountant have confirmed these rules: [paste them]. Implement identity checks at the required thresholds, tax records and statements for sharers and startups, GST invoices for our fee, terms and privacy pages, data export, and account deletion that keeps the financial records we must retain.
+
+### 12. Fraud controls
+> Add fraud checks for self-buying rings, fake orders between friends, many accounts on one device or UPI ID, and click flooding. Score each order, hold risky ones for review with the reasons shown, and never tell the shopper more than "we're checking this order". Measure false positives on our real order history.
+
+### 13. Observability and security
+> Add error tracking, structured metrics and alerts for failed payouts, a stuck worker, any ledger mismatch and a drop in reported orders. Require two-step login for admins and a second admin's approval for payouts over [amount]. Then review the whole codebase as an attacker and fix what you find.
+
+## Next: growth
+
+### 14. One-click store connections
+> Build a Shopify app and a WooCommerce plugin that save the click id, report paid orders and report refunds automatically. Add a test mode in the studio that shows founders each step passing or failing.
+
+### 15. Partial returns
+> Support partial refunds. Keep order revisions, reduce cashback in proportion, and handle refunds that arrive after release. Extend the ledger tests to cover every order of events.
+
+### 16. Photos and founder pages
+> Let founders upload product photos and a short founder video through signed uploads. Resize, strip metadata, check content, and serve from a CDN. Keep the matchbox label as the fallback and the frame.
+
+### 17. Notifications
+> Notify people when cashback is tracked, unlocked and paid, and notify founders on their first order and when funds run low. Use an outbox so nothing is lost or sent twice. Add push, email and per-type settings, with quiet hours at night.
+
+### 18. Reach beyond campus
+> Build a creator programme: creator pages, link performance, shareable story images made from the label art, and campus-versus-campus leaderboards. Add Google and Instagram-ready link previews. Reward confirmed orders, never clicks.
+
+### 19. Launch days
+> Add launch events: a scheduled drop, a countdown, limited higher cashback for the first [N] buyers, and a live count of real orders. The limit must hold exactly when thousands click at once.
+
+### 20. App store release
+> Prepare both store releases: final name and bundle ids, universal links so shared links open the app, push setup, screenshots, privacy labels, account deletion inside the app, and a demo account for reviewers. Test on one older Android phone and one iPhone, and list anything likely to be rejected.
+
+### 21. Scale test
+> Load-test staging with a realistic mix: [N] shoppers browsing, 5% clicking, bursts of orders for one popular startup. Find the first bottleneck with measurements, fix only that, and repeat until we hold [target] at p95 under 300 ms.

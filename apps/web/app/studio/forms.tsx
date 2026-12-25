@@ -1,0 +1,41 @@
+"use client";
+import { CATEGORIES, inr, PALETTES, splitOrder, type Category } from "@pehla/shared";
+import { useState } from "react";
+import { Matchbox } from "@/components/ui";
+import { api } from "@/lib/api";
+function Field({ id, label, hint, children }: { id: string; label: string; hint?: string; children: React.ReactNode }) {
+  return <div className="field"><label htmlFor={id}>{label}</label>{children}{hint && <small>{hint}</small>}</div>;
+}
+export function BrandForm({ done }: { done: () => void }) {
+  const [f, set] = useState({ name: "", tagline: "", story: "", category: "food" as Category, palette: 0, websiteUrl: "" }), [error, setError] = useState(""), [busy, setBusy] = useState(false);
+  const on = (k: keyof typeof f) => (e: React.ChangeEvent<any>) => set({ ...f, [k]: e.target.value });
+  async function submit(e: React.FormEvent) { e.preventDefault(); setBusy(true); setError(""); try { await api.createBrand(f); done(); } catch (x) { setError((x as Error).message); } finally { setBusy(false); } }
+  return <section className="band setup"><form onSubmit={submit}><h1>List your startup</h1><p>It’s free. You pay only when an order comes in.</p>
+    <Field id="name" label="Startup name"><input id="name" required maxLength={40} value={f.name} onChange={on("name")} /></Field>
+    <Field id="tag" label="What you sell, in one line"><input id="tag" required minLength={5} maxLength={80} value={f.tagline} onChange={on("tagline")} /></Field>
+    <Field id="cat" label="Category"><select id="cat" value={f.category} onChange={on("category")}>{CATEGORIES.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></Field>
+    <fieldset><legend>Label colour</legend>{PALETTES.map((p, i) => <label key={i} className="swatch" style={{ background: p.ground }}><input type="radio" name="palette" checked={f.palette === i} onChange={() => set({ ...f, palette: i })} aria-label={`Colour ${i + 1}`} /></label>)}</fieldset>
+    <Field id="url" label="Store link"><input id="url" type="url" required placeholder="https://" value={f.websiteUrl} onChange={on("websiteUrl")} /></Field>
+    <Field id="story" label="Your story" hint="Why you started, what makes it good. Optional."><textarea id="story" rows={4} maxLength={1500} value={f.story} onChange={on("story")} /></Field>
+    {error && <p role="alert" className="error">{error}</p>}<button className="btn big" disabled={busy}>{busy ? "Saving…" : "Send for review"}</button></form>
+    <Matchbox category={f.category} index={f.palette} name={f.name || "Your name"} /></section>;
+}
+export function OfferForm({ site, done }: { site: string; done: () => void }) {
+  const [f, set] = useState({ title: "", details: "", landingUrl: site, coupon: "", pub: "10", mem: "15", shr: "5", cap: "5000", hold: "14", budget: "10000" }), [error, setError] = useState(""), [busy, setBusy] = useState(false);
+  const on = (k: keyof typeof f) => (e: React.ChangeEvent<any>) => set({ ...f, [k]: e.target.value }), bp = (s: string) => Math.round(+s * 100);
+  const cost = splitOrder(1000_00, { userBps: bp(f.mem), sharerBps: bp(f.shr), platformBps: 200, orderCapPaise: Math.max(1, bp(f.cap)) }).cost;
+  async function submit(e: React.FormEvent) {
+    e.preventDefault(); setBusy(true); setError("");
+    try { await api.createOffer({ title: f.title, details: f.details, landingUrl: f.landingUrl, coupon: f.coupon, publicBps: bp(f.pub), memberBps: bp(f.mem), sharerBps: bp(f.shr), orderCapPaise: bp(f.cap), holdDays: +f.hold, budgetPaise: bp(f.budget) }); done(); }
+    catch (x) { setError((x as Error).message); } finally { setBusy(false); }
+  }
+  const num = (k: keyof typeof f, label: string, hint: string, min: number, max: number) => <Field id={k} label={label} hint={hint}><input id={k} type="number" required min={min} max={max} step="any" value={f[k]} onChange={on(k)} /></Field>;
+  return <form className="offerform" onSubmit={submit}>
+    <Field id="title" label="Title"><input id="title" required minLength={5} maxLength={80} value={f.title} onChange={on("title")} placeholder="Cashback on every order" /></Field>
+    <Field id="landing" label="Link shoppers land on"><input id="landing" type="url" required value={f.landingUrl} onChange={on("landingUrl")} /></Field>
+    {num("pub", "Cashback %", "For everyone", 1, 70)}{num("mem", "Campus rate %", "For verified campus emails", 1, 70)}{num("shr", "Sharing reward %", "For whoever sent the buyer", 0, 70)}
+    {num("cap", "Counts on the first ₹", "Limits your cost on big orders", 100, 1e7)}{num("hold", "Return window, days", "Cashback unlocks after this", 0, 90)}{num("budget", "Total budget ₹", "The offer hides when it’s used up", 500, 1e8)}
+    <Field id="det" label="Terms" hint="What counts and what doesn’t"><textarea id="det" rows={2} maxLength={600} value={f.details} onChange={on("details")} /></Field>
+    <p className="note">On a ₹1,000 order you’d pay at most {inr(cost)}, including Pehla’s 2% fee.</p>
+    {error && <p role="alert" className="error">{error}</p>}<button className="btn big" disabled={busy}>{busy ? "Saving…" : "Send for review"}</button></form>;
+}

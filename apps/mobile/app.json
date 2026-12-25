@@ -1,0 +1,5 @@
+{ "expo": { "name": "Pehla", "slug": "pehla", "scheme": "pehla", "version": "0.1.0", "orientation": "portrait", "userInterfaceStyle": "light",
+  "icon": "./assets/icon.png", "ios": { "bundleIdentifier": "com.example.pehla", "supportsTablet": true }, "android": { "package": "com.example.pehla", "adaptiveIcon": { "foregroundImage": "./assets/icon.png", "backgroundColor": "#e5391f" } },
+  "web": { "bundler": "metro", "output": "single" },
+  "plugins": ["expo-router", "expo-secure-store", "expo-font", "expo-web-browser", ["expo-splash-screen", { "backgroundColor": "#ffc21a", "image": "./assets/icon.png", "imageWidth": 160 }]],
+  "experiments": { "typedRoutes": false } } }

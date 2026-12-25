@@ -1,0 +1,32 @@
+export const CATEGORIES = [
+  { id: "food", name: "Food & drink" }, { id: "fashion", name: "Fashion" },
+  { id: "beauty", name: "Beauty" }, { id: "tech", name: "Tech" },
+  { id: "learning", name: "Learning" }, { id: "home", name: "Home" },
+  { id: "events", name: "Events" }, { id: "fitness", name: "Fitness" },
+] as const;
+export type Category = (typeof CATEGORIES)[number]["id"];
+
+export type User = { id: string; email: string; name: string; role: "user" | "admin"; isMember: boolean; refCode: string };
+export type Offer = {
+  id: string; title: string; details: string; publicBps: number; memberBps: number; sharerBps: number;
+  orderCapPaise: number; holdDays: number; endsAt: string | null; coupon: string | null;
+  brand: { slug: string; name: string; tagline: string; category: Category; palette: number };
+};
+export type Page<T> = { items: T[]; next: string | null };
+export type Brand = Offer["brand"] & { id: string; story: string; websiteUrl: string };
+export type Conversion = { id: string; brandName: string; brandSlug: string; amountPaise: number; rewardPaise: number; role: "buyer" | "sharer"; status: "pending" | "confirmed" | "reversed"; confirmAt: string; createdAt: string };
+export type Payout = { id: string; amountPaise: number; upi: string; status: "requested" | "paid" | "failed"; createdAt: string };
+export type Wallet = { pendingPaise: number; availablePaise: number; minPayoutPaise: number; conversions: Conversion[]; payouts: Payout[] };
+
+export type StudioOffer = Omit<Offer, "brand"> & { status: "review" | "live" | "paused" | "rejected"; landingUrl: string; budgetPaise: number; spentPaise: number; clicks: number; orders: number; salesPaise: number };
+export type Studio = {
+  brand: (Brand & { status: "review" | "approved" | "suspended"; fundsPaise: number }) | null;
+  offers: StudioOffer[];
+  daily: { day: string; clicks: number; orders: number; salesPaise: number }[];
+};
+export type AdminQueue = {
+  brands: (Brand & { status: string; ownerEmail: string; fundsPaise: number })[];
+  offers: { id: string; title: string; brandName: string; landingUrl: string; memberBps: number; publicBps: number; sharerBps: number; budgetPaise: number }[];
+  payouts: (Payout & { email: string })[];
+  revenuePaise: number;
+};

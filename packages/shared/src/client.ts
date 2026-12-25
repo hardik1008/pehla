@@ -1,0 +1,46 @@
+import type { AdminQueue, Brand, Offer, Page, Studio, User, Wallet } from "./types";
+
+export class ApiError extends Error {
+  constructor(public status: number, public code: string, message: string) { super(message); }
+}
+type Options = { baseUrl: string; headers?: () => Record<string, string> | Promise<Record<string, string>>; fetch?: typeof fetch };
+
+export function createClient({ baseUrl, headers, fetch: f = fetch }: Options) {
+  async function call<T>(method: string, path: string, body?: unknown, extra: Record<string, string> = {}): Promise<T> {
+    const res = await f(baseUrl + path, {
+      method,
+      credentials: "include",
+      headers: { ...(body === undefined ? {} : { "content-type": "application/json" }), ...(await headers?.()), ...extra },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    }).catch(() => { throw new ApiError(0, "offline", "Can't reach Pehla. Check your connection and try again."); });
+    const data = (await res.json().catch(() => null)) as any;
+    if (!res.ok) throw new ApiError(res.status, data?.code ?? "error", data?.message ?? "Something went wrong. Try again.");
+    return data as T;
+  }
+  const qs = (o: Record<string, string | undefined>) => {
+    const parts = Object.entries(o).filter(([, v]) => v).map(([k, v]) => `${k}=${encodeURIComponent(v!)}`);
+    return parts.length ? `?${parts.join("&")}` : "";
+  };
+  return {
+    requestCode: (email: string) => call<{ ok: true; devCode?: string }>("POST", "/v1/auth/code", { email }),
+    verifyCode: (email: string, code: string) => call<{ user: User; token?: string }>("POST", "/v1/auth/verify", { email, code }),
+    logout: () => call("POST", "/v1/auth/logout", {}),
+    me: () => call<{ user: User | null }>("GET", "/v1/me"),
+    offers: (p: { q?: string; category?: string; cursor?: string } = {}) => call<Page<Offer>>("GET", `/v1/offers${qs(p)}`),
+    brand: (slug: string) => call<{ brand: Brand; offers: Offer[] }>("GET", `/v1/brands/${encodeURIComponent(slug)}`),
+    click: (offerId: string, ref?: string) => call<{ url: string }>("POST", "/v1/clicks", { offerId, ref }),
+    wallet: () => call<Wallet>("GET", "/v1/wallet"),
+    withdraw: (amountPaise: number, upi: string, key: string) => call<{ id: string }>("POST", "/v1/payouts", { amountPaise, upi }, { "idempotency-key": key }),
+    studio: () => call<Studio>("GET", "/v1/studio"),
+    createBrand: (b: unknown) => call<{ id: string }>("POST", "/v1/studio/brand", b),
+    createOffer: (o: unknown) => call<{ id: string }>("POST", "/v1/studio/offers", o),
+    setOfferStatus: (id: string, status: "live" | "paused") => call("POST", `/v1/studio/offers/${id}/status`, { status }),
+    rotateSecret: () => call<{ brandId: string; secret: string }>("POST", "/v1/studio/secret", {}),
+    adminQueue: () => call<AdminQueue>("GET", "/v1/admin/queue"),
+    adminBrand: (id: string, status: string) => call("POST", `/v1/admin/brands/${id}/status`, { status }),
+    adminOffer: (id: string, status: string) => call("POST", `/v1/admin/offers/${id}/status`, { status }),
+    adminFund: (id: string, amountPaise: number, reference: string) => call("POST", `/v1/admin/brands/${id}/funds`, { amountPaise, reference }),
+    adminPayout: (id: string, status: "paid" | "failed", reference: string) => call("POST", `/v1/admin/payouts/${id}/settle`, { status, reference }),
+  };
+}
+export type Client = ReturnType<typeof createClient>;

@@ -1,0 +1,9 @@
+node_modules
+.next
+dist
+.expo
+.env
+*.log
+*.tsbuildinfo
+next-env.d.ts
+expo-env.d.ts

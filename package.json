@@ -1,0 +1,15 @@
+{
+  "name": "pehla",
+  "private": true,
+  "packageManager": "pnpm@10.28.0",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "dev": "pnpm --parallel --filter @pehla/api --filter @pehla/web dev",
+    "mobile": "pnpm --filter @pehla/mobile start",
+    "migrate": "pnpm --filter @pehla/api migrate",
+    "seed": "pnpm --filter @pehla/api seed",
+    "test": "pnpm --filter @pehla/api test",
+    "typecheck": "pnpm -r typecheck",
+    "build": "pnpm --filter @pehla/api --filter @pehla/web build"
+  }
+}
