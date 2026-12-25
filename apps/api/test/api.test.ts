@@ -5,6 +5,8 @@ import { signBody } from "../src/crypto";
 import { pool, q } from "../src/db";
 import { balance } from "../src/ledger";
 import { migrate } from "../src/migrate";
+import { announceDrops, releaseExpiredClaims } from "../src/drops";
+import { deliverEmail, deliverInApp } from "../src/events";
 import { confirmDue, recordOrder } from "../src/rewards";
 
 let app: FastifyInstance;
@@ -164,6 +166,124 @@ test("the studio counts today's clicks, orders and sales", async () => {
   expect(s.daily).toHaveLength(30);
   expect(s.daily.at(-1)).toMatchObject({ clicks: 2, orders: 1, salesPaise: 300_00 });
   expect(s.offers[0]).toMatchObject({ clicks: 2, orders: 1, spentPaise: 36_00 });
+});
+async function makeDrop(slots: number, bps = 4000, startsIn = 0) {
+  const at = (m: number) => new Date(Date.now() + m * 60_000).toISOString();
+  const r = await founder.call("POST", "/v1/studio/drops", { offerId, bps, slots, startsAt: at(startsIn), endsAt: at(startsIn + 60) });
+  expect(r.statusCode).toBe(200);
+  await admin.call("POST", `/v1/admin/drops/${r.json().id}/status`, { status: "approved" });
+  if (!startsIn) await pool.query("update drops set starts_at = now() - interval '1 second' where id = $1", [r.json().id]);
+  return r.json().id as string;
+}
+const claim = (who: Me, id: string) => who.call("POST", `/v1/drops/${id}/claim`, {});
+const clickOf = (r: any) => new URL(r.json().url).searchParams.get("pehla_click")!;
+const taken = async (id: string) => (await q(pool, "select taken from drops where id = $1", [id]))[0].taken;
+
+test("a rush of 60 people for 10 places fills exactly 10", async () => {
+  const id = await makeDrop(10), people = await Promise.all(Array.from({ length: 60 }, () => login()));
+  const rs = await Promise.all(people.flatMap((p) => [claim(p, id), claim(p, id)])); // everyone double-taps
+  const ok = people.filter((_, i) => rs[i * 2]!.statusCode === 200 || rs[i * 2 + 1]!.statusCode === 200);
+  expect(ok).toHaveLength(10);
+  expect(rs.every((r) => r.statusCode === 200 || r.json().code === "sold_out")).toBe(true);
+  expect(await taken(id)).toBe(10);
+});
+test("a drop place pays the drop rate once, then the normal rate", async () => {
+  const id = await makeDrop(5), me = await login(), c = clickOf(await claim(me, id));
+  const mine = async () => (await me.call("GET", "/v1/my-drops")).json().claims;
+  expect(await mine()).toMatchObject([{ dropId: id, status: "held" }]);
+  expect((await app.inject("/v1/my-drops")).json()).toEqual({ reminders: [], claims: [] });
+  const rs = await Promise.all(Array.from({ length: 8 }, () => brandCall("/v1/orders", { clickId: c, orderId: "DR1", amountPaise: 100_00 })));
+  expect(rs.filter((r) => r.statusCode === 201)).toHaveLength(1);
+  expect(await balance(pool, "user_pending", me.user.id)).toBe(40_00);
+  await brandCall("/v1/orders", { clickId: c, orderId: "DR2", amountPaise: 100_00 });
+  expect(await balance(pool, "user_pending", me.user.id)).toBe(50_00);
+  expect((await claim(me, id)).json().code).toBe("already_used");
+  expect(await mine()).toMatchObject([{ dropId: id, status: "ordered" }]);
+  expect(await taken(id)).toBe(1);
+  await ledgerIsSound();
+});
+test("unused places reopen, and a late order gets the drop rate only if one is free", async () => {
+  const id = await makeDrop(5), people = await Promise.all(Array.from({ length: 6 }, () => login()));
+  const clicks = await Promise.all(people.slice(0, 5).map(async (p) => clickOf(await claim(p, id))));
+  expect((await claim(people[5]!, id)).json().code).toBe("sold_out");
+  await pool.query("update claims set expires_at = now() - interval '5 minutes' where drop_id = $1", [id]);
+  while (await releaseExpiredClaims());
+  expect(await taken(id)).toBe(5); // still inside the grace period
+  await pool.query("update claims set expires_at = now() - interval '20 minutes' where drop_id = $1", [id]);
+  while (await releaseExpiredClaims());
+  expect(await taken(id)).toBe(0);
+  await brandCall("/v1/orders", { clickId: clicks[0], orderId: "L1", amountPaise: 100_00 });
+  expect(await balance(pool, "user_pending", people[0]!.user.id)).toBe(40_00);
+  await pool.query("update drops set taken = slots where id = $1", [id]);
+  await brandCall("/v1/orders", { clickId: clicks[1], orderId: "L2", amountPaise: 100_00 });
+  expect(await balance(pool, "user_pending", people[1]!.user.id)).toBe(10_00);
+});
+test("claims, orders and releases at the same moment stay consistent", async () => {
+  await admin.call("POST", `/v1/admin/brands/${brandId}/funds`, { amountPaise: 50_000_00, reference: `UTR5-${brandId}` });
+  const id = await makeDrop(20), people = await Promise.all(Array.from({ length: 40 }, () => login()));
+  const first = await Promise.all(people.slice(0, 20).map((p) => claim(p, id)));
+  await pool.query("update claims set expires_at = now() - interval '20 minutes' where drop_id = $1", [id]);
+  const rs = await Promise.all([...first.map((r, i) => brandCall("/v1/orders", { clickId: clickOf(r), orderId: `M${i}`, amountPaise: 100_00 })), ...people.slice(20).map((p) => claim(p, id)), releaseExpiredClaims(), releaseExpiredClaims()]);
+  expect(rs.filter((r) => typeof r !== "number" && r.statusCode >= 500)).toEqual([]);
+  expect(await taken(id)).toBe((await q(pool, "select count(*) n from claims where drop_id = $1 and status <> 'released'", [id]))[0].n);
+  await ledgerIsSound();
+});
+test("drops need approval, a better rate, a start time and someone other than the founder", async () => {
+  const at = (m: number) => new Date(Date.now() + m * 60_000).toISOString();
+  const make = (o: object) => founder.call("POST", "/v1/studio/drops", { offerId, bps: 4000, slots: 10, startsAt: at(60), endsAt: at(120), ...o });
+  expect((await make({ bps: 2000 })).statusCode).toBe(400);
+  expect((await make({ bps: 7000, slots: 2 })).statusCode).toBe(400);
+  const { id } = (await make({})).json(), me = await login();
+  expect((await make({ startsAt: at(90), endsAt: at(180) })).json().code).toBe("overlap");
+  expect((await claim(me, id)).statusCode).toBe(404);
+  await admin.call("POST", `/v1/admin/drops/${id}/status`, { status: "approved" });
+  expect((await claim(me, id)).json().code).toBe("not_started");
+  await pool.query("update drops set starts_at = now() where id = $1", [id]);
+  expect((await claim(founder, id)).json().code).toBe("own_brand");
+  expect((await app.inject({ method: "POST", url: `/v1/drops/${id}/claim`, payload: {} })).statusCode).toBe(401);
+});
+test("each event becomes one notification, however many workers run", async () => {
+  const me = await login("campus.example");
+  await brandCall("/v1/orders", { clickId: await click(me), orderId: "N1", amountPaise: 1000_00 });
+  await mature(); await drain();
+  await Promise.all([deliverInApp(3), deliverInApp(3), deliverInApp(), deliverInApp()]); while (await deliverInApp());
+  const n = (await me.call("GET", "/v1/notifications")).json();
+  expect(n.items.map((i: any) => i.title).sort()).toEqual(["₹200 is on its way", "₹200 unlocked"]);
+  expect(n.unread).toBe(2);
+  await me.call("POST", "/v1/notifications/read", {});
+  expect((await me.call("GET", "/v1/notifications")).json().unread).toBe(0);
+  expect((await founder.call("GET", "/v1/notifications")).json().items[0].title).toBe("Your first order from Pehla");
+});
+test("a rolled-back order leaves no event behind", async () => {
+  const me = await login(), c = await click(me), before = (await q(pool, "select count(*) n from events"))[0].n;
+  await brandCall("/v1/orders", { clickId: c, orderId: "RB", amountPaise: 100_00 });
+  const after = (await q(pool, "select count(*) n from events"))[0].n;
+  expect(after).toBeGreaterThan(before);
+  await brandCall("/v1/orders", { clickId: c, orderId: "RB", amountPaise: 999_00 });
+  await brandCall("/v1/orders", { clickId: c, orderId: "RB", amountPaise: 100_00 });
+  expect((await q(pool, "select count(*) n from events"))[0].n).toBe(after);
+});
+test("reminders email once, retry on failure, and stop after eight tries", async () => {
+  await pool.query("update deliveries set status = 'done' where consumer = 'email'");
+  const id = await makeDrop(5, 4000, 30), me = await login();
+  for (let i = 0; i < 2; i++) expect((await me.call("POST", `/v1/drops/${id}/remind`, { on: true })).statusCode).toBe(200);
+  await announceDrops();
+  expect(await deliverEmail(async () => {})).toBe(0); // too early
+  await pool.query("update drops set starts_at = now() + interval '9 minutes' where id = $1", [id]);
+  await Promise.all([announceDrops(), announceDrops()]);
+  const due = () => pool.query("update deliveries set next_at = now() where consumer = 'email' and status = 'waiting'");
+  expect(await deliverEmail(async () => { throw new Error("mail server down"); })).toBe(1);
+  const sent: string[] = [];
+  await due(); await Promise.all([deliverEmail(async (to) => { sent.push(to); }), deliverEmail(async (to) => { sent.push(to); })]);
+  expect(sent).toEqual([me.user.email]);
+  await pool.query("update deliveries set status = 'waiting', attempts = 7, next_at = now() where consumer = 'email' and event_id = (select max(id) from events)");
+  await deliverEmail(async () => { throw new Error("still down"); });
+  expect((await admin.call("GET", "/v1/admin/queue")).json().deadDeliveries).toBe(1);
+});
+test("two hundred students behind one campus address can all shop", async () => {
+  const people = await Promise.all(Array.from({ length: 4 }, () => login()));
+  const rs = await Promise.all(Array.from({ length: 200 }, (_, i) => app.inject({ method: "GET", url: "/v1/drops", remoteAddress: "10.9.9.9" }).then(() => people[i % 4]!.call("POST", "/v1/clicks", { offerId }))));
+  expect(rs.filter((r) => r.statusCode !== 200)).toEqual([]);
 });
 test("login codes lock after five wrong guesses, and cookies refuse other sites", async () => {
   const email = "guess@mail.example";

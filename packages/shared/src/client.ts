@@ -1,4 +1,4 @@
-import type { AdminQueue, Brand, Offer, Page, Studio, User, Wallet } from "./types";
+import type { AdminQueue, Brand, Drops, MyDrops, Notifications, Offer, Page, Studio, User, Wallet } from "./types";
 
 export class ApiError extends Error {
   constructor(public status: number, public code: string, message: string) { super(message); }
@@ -29,6 +29,14 @@ export function createClient({ baseUrl, headers, fetch: f = fetch }: Options) {
     offers: (p: { q?: string; category?: string; cursor?: string } = {}) => call<Page<Offer>>("GET", `/v1/offers${qs(p)}`),
     brand: (slug: string) => call<{ brand: Brand; offers: Offer[] }>("GET", `/v1/brands/${encodeURIComponent(slug)}`),
     click: (offerId: string, ref?: string) => call<{ url: string }>("POST", "/v1/clicks", { offerId, ref }),
+    drops: () => call<Drops>("GET", "/v1/drops"),
+    myDrops: () => call<MyDrops>("GET", "/v1/my-drops"),
+    claimDrop: (id: string, ref?: string) => call<{ url: string; expiresAt: string }>("POST", `/v1/drops/${id}/claim`, { ref }),
+    remindDrop: (id: string, on: boolean) => call("POST", `/v1/drops/${id}/remind`, { on }),
+    notifications: () => call<Notifications>("GET", "/v1/notifications"),
+    readNotifications: () => call("POST", "/v1/notifications/read", {}),
+    createDrop: (d: unknown) => call<{ id: string }>("POST", "/v1/studio/drops", d),
+    adminDrop: (id: string, status: string) => call("POST", `/v1/admin/drops/${id}/status`, { status }),
     wallet: () => call<Wallet>("GET", "/v1/wallet"),
     withdraw: (amountPaise: number, upi: string, key: string) => call<{ id: string }>("POST", "/v1/payouts", { amountPaise, upi }, { "idempotency-key": key }),
     studio: () => call<Studio>("GET", "/v1/studio"),

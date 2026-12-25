@@ -1,13 +1,13 @@
 "use client";
-import { inr, type Studio } from "@pehla/shared";
+import { inr, pct, type Studio } from "@pehla/shared";
 import { useCallback, useEffect, useState } from "react";
 import { useRequireUser } from "@/components/user";
 import { api } from "@/lib/api";
 import { DailyBars } from "./bars";
-import { BrandForm, OfferForm } from "./forms";
+import { BrandForm, DropForm, OfferForm } from "./forms";
 const STATUS = { review: "In review", live: "Live", paused: "Paused", rejected: "Not approved" };
 export default function StudioPage() {
-  const user = useRequireUser(), [s, setS] = useState<Studio>(), [error, setError] = useState(""), [adding, setAdding] = useState(false), [secret, setSecret] = useState<{ brandId: string; secret: string }>();
+  const user = useRequireUser(), [s, setS] = useState<Studio>(), [error, setError] = useState(""), [adding, setAdding] = useState(false), [dropping, setDropping] = useState(false), [secret, setSecret] = useState<{ brandId: string; secret: string }>();
   const load = useCallback(() => api.studio().then(setS, (e) => setError(e.message)), []);
   useEffect(() => { if (user) load(); }, [user, load]);
   const run = (p: Promise<unknown>) => { setError(""); return p.then(load, (e) => setError(e.message)); };
@@ -26,6 +26,10 @@ export default function StudioPage() {
         <span className="meter" role="img" aria-label={`${inr(o.spentPaise)} of ${inr(o.budgetPaise)} budget used`}><i style={{ width: `${Math.min(100, (o.spentPaise / o.budgetPaise) * 100)}%` }} /></span><span>{inr(o.spentPaise)} of {inr(o.budgetPaise)} budget used</span></div>
         {(o.status === "live" || o.status === "paused") && <button className="btn small" onClick={() => run(api.setOfferStatus(o.id, o.status === "live" ? "paused" : "live"))}>{o.status === "live" ? "Pause" : "Resume"}</button>}</li>)}</ul>
         : !adding && <p>No offers yet. Create one and it goes live after a quick check.</p>}</section>
+    <section className="band drop-admin"><div className="split"><h2>Drops</h2>{s.offers.some((o) => o.status === "live") && <button className="btn" onClick={() => setDropping(!dropping)} aria-expanded={dropping}>{dropping ? "Close" : "New drop"}</button>}</div>
+      <p>A drop gives your first buyers a higher rate for a short time.</p>
+      {dropping && <DropForm offers={s.offers.filter((o) => o.status === "live")} done={() => { setDropping(false); load(); }} />}
+      {s.drops.length > 0 && <ul className="rows">{s.drops.map((d) => <li key={d.id}><div><b>{pct(d.bps)} back for {d.slots} buyers</b><span>{d.offerTitle}. {new Date(d.startsAt).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}</span></div><div><b>{d.orders} orders</b><span>{d.status === "review" ? "In review" : d.status === "rejected" ? "Not approved" : d.status === "cancelled" ? "Cancelled" : new Date(d.endsAt) < new Date() ? "Finished" : new Date(d.startsAt) > new Date() ? `${d.reminders} waiting for it` : `Live, ${d.slots - d.taken} places left`}</span></div></li>)}</ul>}</section>
     <section className="band connect"><h2>Connect your store</h2><p>When someone arrives from Pehla, their link carries <code>pehla_click</code>. Save it with the order, then have your server call us when they pay. The full guide is in <code>docs/INTEGRATION.md</code>.</p>
       <pre tabIndex={0}>{`const body = JSON.stringify({ clickId, orderId, amountPaise });
 const ts = Math.floor(Date.now() / 1000).toString();

@@ -2,10 +2,12 @@ import type { FastifyInstance } from "fastify";
 import { CATEGORIES, type Offer, type Page } from "@pehla/shared";
 import { z } from "zod";
 import { pool, q } from "../db";
+import { listDrops } from "../drops";
+import { OFFER_IS_OPEN } from "../rewards";
 import { bad, notFound } from "../errors";
 
 export const categoryId = z.enum(CATEGORIES.map((c) => c.id) as [string, ...string[]]);
-const LIVE = `o.status = 'live' and b.status = 'approved' and (o.ends_at is null or o.ends_at > now()) and o.spent_paise < o.budget_paise and a.balance_paise > 0`;
+const LIVE = OFFER_IS_OPEN;
 const FROM = `from offers o join brands b on b.id = o.brand_id join accounts a on a.kind = 'brand_funds' and a.owner_id = b.id`;
 const COLS = `o.*, b.slug, b.name, b.tagline, b.category, b.palette`;
 const toOffer = (r: any): Offer => ({
@@ -46,6 +48,17 @@ export async function publicRoutes(app: FastifyInstance) {
       const items = rows.slice(0, 24), last = items.at(-1);
       return { items: items.map(toOffer), next: rows.length > 24 ? Buffer.from(JSON.stringify([last.score, last.id])).toString("base64url") : null };
     });
+  });
+  // Every open page polls this, so one query a second serves any number of viewers.
+  let drops: { at: number; value: ReturnType<typeof listDrops> } | undefined;
+  app.get("/v1/drops", async (_req, reply) => {
+    if (!drops || Date.now() - drops.at > 1000) {
+      const mine = { at: Date.now(), value: listDrops() };
+      drops = mine;
+      mine.value.catch(() => { if (drops === mine) drops = undefined; });
+    }
+    reply.header("cache-control", "public, max-age=1");
+    return { items: await drops.value, now: new Date().toISOString() };
   });
   app.get("/v1/brands/:slug", async (req, reply) => {
     const { slug } = z.object({ slug: z.string().max(80) }).parse(req.params);

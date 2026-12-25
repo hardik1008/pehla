@@ -1,5 +1,5 @@
 "use client";
-import { CATEGORIES, inr, PALETTES, splitOrder, type Category } from "@pehla/shared";
+import { CATEGORIES, inr, PALETTES, splitOrder, type Category, type StudioOffer } from "@pehla/shared";
 import { useState } from "react";
 import { Matchbox } from "@/components/ui";
 import { api } from "@/lib/api";
@@ -37,5 +37,25 @@ export function OfferForm({ site, done }: { site: string; done: () => void }) {
     {num("cap", "Counts on the first ₹", "Limits your cost on big orders", 100, 1e7)}{num("hold", "Return window, days", "Cashback unlocks after this", 0, 90)}{num("budget", "Total budget ₹", "The offer hides when it’s used up", 500, 1e8)}
     <Field id="det" label="Terms" hint="What counts and what doesn’t"><textarea id="det" rows={2} maxLength={600} value={f.details} onChange={on("details")} /></Field>
     <p className="note">On a ₹1,000 order you’d pay at most {inr(cost)}, including Pehla’s 2% fee.</p>
+    {error && <p role="alert" className="error">{error}</p>}<button className="btn big" disabled={busy}>{busy ? "Saving…" : "Send for review"}</button></form>;
+}
+
+const localTime = (d: Date) => new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+export function DropForm({ offers, done }: { offers: StudioOffer[]; done: () => void }) {
+  const [f, set] = useState(() => ({ offerId: offers[0]!.id, rate: String(Math.min(70, offers[0]!.memberBps / 100 + 15)), slots: "50", start: localTime(new Date(Date.now() + 24 * 3600_000)), hours: "3" })), [error, setError] = useState(""), [busy, setBusy] = useState(false);
+  const on = (k: keyof typeof f) => (e: React.ChangeEvent<any>) => set({ ...f, [k]: e.target.value }), o = offers.find((x) => x.id === f.offerId)!;
+  const most = splitOrder(o.orderCapPaise, { userBps: Math.round(+f.rate * 100), sharerBps: o.sharerBps, platformBps: 200, orderCapPaise: o.orderCapPaise }).cost * +f.slots;
+  async function submit(e: React.FormEvent) {
+    e.preventDefault(); setBusy(true); setError("");
+    const start = new Date(f.start);
+    try { await api.createDrop({ offerId: f.offerId, bps: Math.round(+f.rate * 100), slots: +f.slots, startsAt: start.toISOString(), endsAt: new Date(start.getTime() + +f.hours * 3600_000).toISOString() }); done(); } catch (x) { setError((x as Error).message); } finally { setBusy(false); }
+  }
+  return <form className="offerform dropform" onSubmit={submit}>
+    <Field id="d-offer" label="Offer"><select id="d-offer" value={f.offerId} onChange={on("offerId")}>{offers.map((x) => <option key={x.id} value={x.id}>{x.title}</option>)}</select></Field>
+    <Field id="d-rate" label="Drop cashback %" hint={`Must beat your usual ${o.memberBps / 100}%`}><input id="d-rate" type="number" required min={1} max={70} step="any" value={f.rate} onChange={on("rate")} /></Field>
+    <Field id="d-slots" label="Number of buyers" hint="From 5 to 1,000"><input id="d-slots" type="number" required min={5} max={1000} value={f.slots} onChange={on("slots")} /></Field>
+    <Field id="d-start" label="Starts"><input id="d-start" type="datetime-local" required value={f.start} onChange={on("start")} /></Field>
+    <Field id="d-hours" label="Lasts, hours"><input id="d-hours" type="number" required min={0.25} max={168} step="any" value={f.hours} onChange={on("hours")} /></Field>
+    <p className="note">If every buyer places a very large order, this drop costs at most {inr(most)}. Keep enough funds to cover your likely orders.</p>
     {error && <p role="alert" className="error">{error}</p>}<button className="btn big" disabled={busy}>{busy ? "Saving…" : "Send for review"}</button></form>;
 }

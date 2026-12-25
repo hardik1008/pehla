@@ -14,11 +14,11 @@ export function Matchbox({ category, index, name, width }: { category: Category;
   return <View accessible={false} style={{ width, borderRadius: 6, borderWidth: 3, borderColor: p.paper, backgroundColor: p.ink, boxShadow: "12px 14px 0 rgba(59,13,20,0.2)", overflow: "hidden" }}>
     <Label category={category} index={index} /><View style={{ backgroundColor: p.paper, padding: 10 }}><Text v="h2" numberOfLines={1} adjustsFontSizeToFit style={{ textAlign: "center", color: p.ink, fontSize: width / 9 }}>{name}</Text></View><View style={{ height: 16 }} /></View>;
 }
-export function Button({ title, onPress, busy, disabled, light }: { title: string; onPress: () => void; busy?: boolean; disabled?: boolean; light?: boolean }) {
+export function Button({ title, onPress, busy, disabled, light, gold }: { title: string; onPress: () => void; busy?: boolean; disabled?: boolean; light?: boolean; gold?: boolean }) {
   const off = disabled || busy;
   return <Pressable accessibilityRole="button" accessibilityState={{ disabled: !!off, busy: !!busy }} disabled={off} onPress={() => { tap(); onPress(); }}
-    style={({ pressed }) => [s.btn, light && { backgroundColor: color.wash }, off && { opacity: 0.55 }, pressed && { transform: [{ scale: 0.975 }] }]}>
-    {busy ? <ActivityIndicator color={light ? color.ink : "#fff"} /> : <Text v="semi" style={{ color: light ? color.ink : "#fff", fontSize: 17, textAlign: "center" }}>{title}</Text>}</Pressable>;
+    style={({ pressed }) => [s.btn, light && { backgroundColor: color.wash }, gold && { backgroundColor: color.gold }, off && { opacity: 0.55 }, pressed && { transform: [{ scale: 0.975 }] }]}>
+    {busy ? <ActivityIndicator color={light || gold ? color.ink : "#fff"} /> : <Text v="semi" style={{ color: light || gold ? color.ink : "#fff", fontSize: 17, textAlign: "center" }}>{title}</Text>}</Pressable>;
 }
 export const Input = ({ label, style, ...p }: TextInputProps & { label: string }) => <View style={{ gap: 6 }}><Text v="semi">{label}</Text><TextInput accessibilityLabel={label} placeholderTextColor={color.soft} {...p} style={[s.input, style]} /></View>;
 export const Problem = ({ children }: { children?: string }) => children ? <Text accessibilityLiveRegion="polite" v="semi" style={{ color: color.redText }}>{children}</Text> : null;

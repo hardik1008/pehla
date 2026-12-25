@@ -4,6 +4,7 @@ import * as WebBrowser from "expo-web-browser";
 import { useCallback, useEffect, useState } from "react";
 import { ActivityIndicator, Pressable, ScrollView, Share, View } from "react-native";
 import { api, WEB_URL } from "@/lib/api";
+import { Drops } from "@/lib/drops";
 import { useSession } from "@/lib/session";
 import { Button, color, font, Matchbox, Problem, tap, Text } from "@/lib/ui";
 export default function BrandScreen() {
@@ -16,6 +17,7 @@ export default function BrandScreen() {
   return <ScrollView style={{ backgroundColor: p.ground }} contentContainerStyle={{ flexGrow: 1 }}><Stack.Screen options={{ title: "", headerStyle: { backgroundColor: p.ground } }} />
     <View style={{ alignItems: "center", paddingTop: 12, paddingBottom: 40, transform: [{ rotate: "-3deg" }] }}><Matchbox category={b.category} index={b.palette} name={b.name} width={220} /></View>
     <View style={{ backgroundColor: "#fff", borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 20, gap: 10, flexGrow: 1, paddingBottom: 48 }}>
+      <View style={{ borderRadius: 16, overflow: "hidden" }}><Drops slug={b.slug} sharedBy={r} /></View>
       <Text v="h1">{b.name}</Text><Text v="soft" style={{ fontSize: 18, lineHeight: 25 }}>{b.tagline}</Text>
       {offers.length ? offers.map((o) => <OfferPanel key={o.id} o={o} sharedBy={r} />) : <Text>There’s no cashback here right now.</Text>}
       {!!b.story && <><Text v="h2" style={{ marginTop: 20 }}>The story</Text><Text>{b.story}</Text></>}</View></ScrollView>;

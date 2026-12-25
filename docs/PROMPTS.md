@@ -2,7 +2,7 @@
 
 Give these to Claude Code one at a time, in order. Commit after each. `CLAUDE.md` holds the standing rules, so the prompts don't repeat them.
 
-**Prompts 1 to 7 are already built in this repository.** Keep them to rebuild from scratch or to explain the product. **Start from prompt 8.**
+**Prompts 1 to 7 and 19 (launch days), and most of 17 (notifications), are already built in this repository.** Keep them to rebuild from scratch or to explain the product. **Start from prompt 8.**
 
 Add this to the end of any prompt:
 
@@ -62,13 +62,14 @@ Add this to the end of any prompt:
 ### 16. Photos and founder pages
 > Let founders upload product photos and a short founder video through signed uploads. Resize, strip metadata, check content, and serve from a CDN. Keep the matchbox label as the fallback and the frame.
 
-### 17. Notifications
-> Notify people when cashback is tracked, unlocked and paid, and notify founders on their first order and when funds run low. Use an outbox so nothing is lost or sent twice. Add push, email and per-type settings, with quiet hours at night.
+### 17. Push notifications and settings
+*In-app and email notifications on a transactional outbox are built. This adds the rest.*
+> Add push as a new consumer of the event outbox, with device registration and clean-up of dead tokens. Add per-type settings and quiet hours at night, but always deliver payout problems.
 
 ### 18. Reach beyond campus
 > Build a creator programme: creator pages, link performance, shareable story images made from the label art, and campus-versus-campus leaderboards. Add Google and Instagram-ready link previews. Reward confirmed orders, never clicks.
 
-### 19. Launch days
+### 19. Launch days (built)
 > Add launch events: a scheduled drop, a countdown, limited higher cashback for the first [N] buyers, and a live count of real orders. The limit must hold exactly when thousands click at once.
 
 ### 20. App store release

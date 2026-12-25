@@ -23,6 +23,19 @@ const MOTIFS: Record<Category, (p: P) => string> = {
   fitness: (p) => `<g transform="rotate(-20 100 100)"><rect x="40" y="93" width="120" height="14" rx="5" fill="${p.paper}"/><rect x="46" y="66" width="19" height="68" rx="7" fill="${p.pop}"/><rect x="135" y="66" width="19" height="68" rx="7" fill="${p.pop}"/><rect x="66" y="56" width="17" height="88" rx="7" fill="${p.paper}"/><rect x="117" y="56" width="17" height="88" rx="7" fill="${p.paper}"/><path d="M46 108h37v36H73q-7 0-7-10h-13q-7 0-7-7zM117 108h37v19q0 7-7 7h-13q0 10-7 10h-10z" fill="${p.ink}" opacity=".16"/></g>`,
 };
 
+/** An open matchbox: one match per place left, burnt ones for places taken. */
+export function matchesSvg(left: number, slots: number): string {
+  const n = Math.min(slots, 24), fresh = Math.min(n, Math.ceil((left / slots) * n)), gap = 336 / n, w = Math.min(9, gap * 0.52);
+  let m = "";
+  for (let i = 0; i < n; i++) {
+    const x = 12 + gap * (i + 0.5), lean = ((i * 7) % 5) - 2;
+    m += i < fresh
+      ? `<g transform="rotate(${lean / 2} ${x.toFixed(1)} 90)"><rect x="${(x - w / 2).toFixed(1)}" y="26" width="${w.toFixed(1)}" height="66" fill="#f6d9a8"/><rect x="${x.toFixed(1)}" y="26" width="${(w / 2).toFixed(1)}" height="66" fill="#d9b478"/><ellipse cx="${x.toFixed(1)}" cy="23" rx="${(w * 0.8).toFixed(1)}" ry="${(w * 1.15).toFixed(1)}" fill="#e5391f"/><circle cx="${(x - w * 0.22).toFixed(1)}" cy="20" r="${(w * 0.22).toFixed(1)}" fill="#ff9d80"/></g>`
+      : `<g transform="rotate(${lean * 3} ${x.toFixed(1)} 90)"><rect x="${(x - w / 2).toFixed(1)}" y="58" width="${w.toFixed(1)}" height="34" fill="#a98a66"/><rect x="${(x - w / 2).toFixed(1)}" y="46" width="${w.toFixed(1)}" height="18" rx="2" fill="#5a4a48"/></g>`;
+  }
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 124"><path d="M4 52h352v62q0 6-6 6H10q-6 0-6-6z" fill="#8f6a3c"/>${m}<path d="M0 78h360v38q0 8-8 8H8q-8 0-8-8z" fill="#ffc21a"/><path d="M0 78h360v7H0z" fill="#ffd866"/><path d="M0 104h360v12q0 8-8 8H8q-8 0-8-8z" fill="#5b1a22"/></svg>`;
+}
+
 export function labelSvg(category: Category, paletteIndex: number): string {
   const p = palette(paletteIndex);
   let rays = "";

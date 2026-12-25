@@ -1,5 +1,6 @@
 import { CATEGORIES } from "@pehla/shared";
 import Link from "next/link";
+import { Drops } from "@/components/drops";
 import { Matchbox } from "@/components/ui";
 import { serverApi } from "@/lib/server";
 import { Feed } from "./feed";
@@ -7,7 +8,7 @@ type Props = { searchParams: Promise<{ q?: string; category?: string }> };
 export default async function Home({ searchParams }: Props) {
   const s = await searchParams, q = typeof s.q === "string" ? s.q.slice(0, 60) : "";
   const category = CATEGORIES.find((c) => c.id === s.category);
-  const page = await serverApi.offers({ q, category: category?.id });
+  const [page, drops] = await Promise.all([serverApi.offers({ q, category: category?.id }), serverApi.drops()]);
   return <>
     <section className="band hero"><div>
       <h1>Be their first customer</h1>
@@ -17,6 +18,7 @@ export default async function Home({ searchParams }: Props) {
     </div><div className="pile">
       <Matchbox category="tech" index={1} name="Humm Audio" /><Matchbox category="food" index={0} name="Tapri Labs" /><Matchbox category="fashion" index={3} name="Second Row" />
     </div></section>
+    {!q && !category && <Drops first={drops} />}
     <section className="band" aria-labelledby="feed">
       <nav className="chips" aria-label="Categories"><Link href="/" aria-current={!category ? "page" : undefined}>All</Link>
         {CATEGORIES.map((c) => <Link key={c.id} href={`/?category=${c.id}`} scroll={false} aria-current={c.id === category?.id ? "page" : undefined}>{c.name}</Link>)}</nav>

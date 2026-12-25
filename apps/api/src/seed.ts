@@ -1,6 +1,8 @@
 import { isProd, config } from "./config";
 import { token } from "./crypto";
 import { pool, q } from "./db";
+import { claimDrop } from "./drops";
+import { deliverInApp } from "./events";
 import { migrate } from "./migrate";
 import { confirmDue, createClick, fundBrand, recordOrder } from "./rewards";
 import { refreshScores } from "./worker";
@@ -48,7 +50,14 @@ for (const [name, category, tagline, story, palette, pub, mem, shr, title, price
   }
   n++;
 }
+const drop = async (slug: string, bps: number, slots: number, startsIn: number, hours: number) => (await q(pool, `insert into drops (offer_id, user_bps, slots, starts_at, ends_at, status)
+  select o.id, $2, $3, now() + make_interval(mins => $4), now() + make_interval(mins => $4, hours => $5), 'approved' from offers o join brands b on b.id = o.brand_id where b.slug = $1 returning id`, [slug, bps, slots, startsIn, hours]))[0].id as string;
+const live = await drop("baithak", 5000, 20, 0, 48);
+for (const b of buyers.slice(1, 9)) await claimDrop(live, b);
+await drop("tapri-labs", 4500, 50, 26 * 60, 3);
 while (await confirmDue()) { /* release everything past its return window */ }
 await refreshScores();
+while (await deliverInApp());
+await pool.query("update deliveries set status = 'done'"); // sample people have no inbox
 console.log("Seeded. Sign in as student@campus.example, founder@campus.example or admin@campus.example.");
 await pool.end();

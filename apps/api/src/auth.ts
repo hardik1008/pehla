@@ -1,21 +1,20 @@
 import type { FastifyReply, FastifyRequest } from "fastify";
 import type { User } from "@pehla/shared";
 import { randomInt } from "node:crypto";
-import nodemailer from "nodemailer";
 import { config, isProd } from "./config";
 import { keyed, same, sha256, token } from "./crypto";
 import { pool, q, tx } from "./db";
+import { sendMail } from "./mail";
 import { bad, HttpError } from "./errors";
 
 const DAYS = 30;
-const mailer = config.SMTP_URL ? nodemailer.createTransport(config.SMTP_URL) : null;
 export const toUser = (r: any): User => ({ id: r.id, email: r.email, name: r.name, role: r.role, isMember: r.is_member, refCode: r.ref_code });
 
 export async function sendCode(email: string) {
   const code = String(randomInt(0, 1_000_000)).padStart(6, "0");
   await pool.query(`insert into login_codes (email, code_hash, expires_at) values ($1,$2, now() + interval '10 minutes')
     on conflict (email) do update set code_hash = excluded.code_hash, attempts = 0, expires_at = excluded.expires_at`, [email, keyed(`${email}:${code}`)]);
-  if (mailer) await mailer.sendMail({ from: config.MAIL_FROM, to: email, subject: `${code} is your Pehla code`, text: `Your sign-in code is ${code}. It works for 10 minutes.\n\nIf you didn't ask for it, ignore this email.` });
+  await sendMail(email, `${code} is your Pehla code`, `Your sign-in code is ${code}. It works for 10 minutes.\n\nIf you didn't ask for it, ignore this email.`);
   return isProd ? undefined : code;
 }
 

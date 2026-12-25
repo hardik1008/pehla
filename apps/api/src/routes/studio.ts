@@ -1,11 +1,11 @@
 import type { FastifyInstance } from "fastify";
-import type { Studio } from "@pehla/shared";
+import type { Studio, StudioDrop } from "@pehla/shared";
 import { z } from "zod";
 import { requireUser } from "../auth";
 import { config, isProd } from "../config";
 import { seal, token } from "../crypto";
 import { pool, q } from "../db";
-import { conflict, notFound } from "../errors";
+import { bad, conflict, notFound } from "../errors";
 import { balance } from "../ledger";
 import { categoryId, clearFeedCache } from "./public";
 
@@ -22,6 +22,10 @@ const NewOffer = z.object({
   endsAt: z.iso.datetime().nullish(),
 }).refine((o) => o.memberBps >= o.publicBps, "The campus rate can't be lower than the public rate.");
 
+const NewDrop = z.object({ offerId: z.uuid(), bps: bps("Drop cashback", 100), slots: z.number().int().min(5, "Offer at least 5 places.").max(1000, "Offer at most 1,000 places."), startsAt: z.iso.datetime().transform((s) => new Date(s)), endsAt: z.iso.datetime().transform((s) => new Date(s)) })
+  .refine((d) => d.startsAt.getTime() > Date.now() - 60_000, "The start time has passed.")
+  .refine((d) => { const h = (d.endsAt.getTime() - d.startsAt.getTime()) / 3600_000; return h >= 0.25 && h <= 168; }, "A drop lasts between 15 minutes and 7 days.");
+
 async function myBrand(userId: string) {
   const [b] = await q(pool, "select * from brands where owner_id = $1", [userId]);
   if (!b) throw notFound("Set up your startup first.");
@@ -32,8 +36,8 @@ export async function studioRoutes(app: FastifyInstance) {
   app.get("/v1/studio", async (req): Promise<Studio> => {
     const u = await requireUser(req);
     const [b] = await q(pool, "select * from brands where owner_id = $1", [u.id]);
-    if (!b) return { brand: null, offers: [], daily: [] };
-    const [fundsPaise, offers, daily] = await Promise.all([
+    if (!b) return { brand: null, offers: [], daily: [], drops: [] };
+    const [fundsPaise, offers, daily, drops] = await Promise.all([
       balance(pool, "brand_funds", b.id),
       q(pool, `select o.id, o.title, o.details, o.public_bps "publicBps", o.member_bps "memberBps", o.sharer_bps "sharerBps", o.order_cap_paise "orderCapPaise", o.hold_days "holdDays", o.ends_at "endsAt", o.coupon,
           o.status, o.landing_url "landingUrl", o.budget_paise "budgetPaise", o.spent_paise "spentPaise",
@@ -46,8 +50,10 @@ export async function studioRoutes(app: FastifyInstance) {
         left join (select (created_at at time zone 'Asia/Kolkata')::date d, count(*) n from clicks where brand_id = $1 and created_at > now() - interval '31 days' group by 1) k on k.d = g.d::date
         left join (select (created_at at time zone 'Asia/Kolkata')::date d, count(*) n, sum(amount_paise) s from conversions where brand_id = $1 and status <> 'reversed' and created_at > now() - interval '31 days' group by 1) v on v.d = g.d::date
         order by 1`, [b.id]),
+      q<StudioDrop>(pool, `select d.id, o.title "offerTitle", d.user_bps bps, d.slots, d.taken, d.starts_at "startsAt", d.ends_at "endsAt", d.status, (select count(*) from claims c where c.drop_id = d.id and c.status = 'ordered') orders,
+        (select count(*) from drop_reminders r where r.drop_id = d.id) reminders from drops d join offers o on o.id = d.offer_id where o.brand_id = $1 order by d.starts_at desc limit 20`, [b.id]),
     ]);
-    return { brand: { id: b.id, slug: b.slug, name: b.name, tagline: b.tagline, story: b.story, category: b.category, palette: b.palette, websiteUrl: b.website_url, status: b.status, fundsPaise }, offers, daily };
+    return { brand: { id: b.id, slug: b.slug, name: b.name, tagline: b.tagline, story: b.story, category: b.category, palette: b.palette, websiteUrl: b.website_url, status: b.status, fundsPaise }, offers, daily, drops };
   });
   app.post("/v1/studio/brand", async (req) => {
     const u = await requireUser(req), b = NewBrand.parse(req.body);
@@ -75,6 +81,17 @@ export async function studioRoutes(app: FastifyInstance) {
     if (!r) throw conflict("not_allowed", "This offer can't be changed right now.");
     clearFeedCache();
     return { ok: true };
+  });
+  app.post("/v1/studio/drops", async (req) => {
+    const b = await myBrand((await requireUser(req)).id), d = NewDrop.parse(req.body);
+    const [o] = await q(pool, "select * from offers where id = $1 and brand_id = $2 and status in ('live','paused')", [d.offerId, b.id]);
+    if (!o) throw notFound("Pick one of your approved offers.");
+    if (d.bps <= o.member_bps) throw bad("rate", `A drop has to beat your usual rate of ${o.member_bps / 100}%.`);
+    if (d.bps + o.sharer_bps + o.platform_bps > 9000) throw bad("rate", "Cashback, sharing and fees can’t add up to more than 90%.");
+    try {
+      const [r] = await q(pool, "insert into drops (offer_id, user_bps, slots, starts_at, ends_at) values ($1,$2,$3,$4,$5) returning id", [o.id, d.bps, d.slots, d.startsAt, d.endsAt]);
+      return { id: r.id };
+    } catch (e: any) { if (e.code === "23P01") throw conflict("overlap", "This offer already has a drop at that time."); throw e; }
   });
   app.post("/v1/studio/secret", async (req) => {
     const b = await myBrand((await requireUser(req)).id), secret = `pk_${token(32)}`;

@@ -18,15 +18,24 @@ export type Conversion = { id: string; brandName: string; brandSlug: string; amo
 export type Payout = { id: string; amountPaise: number; upi: string; status: "requested" | "paid" | "failed"; createdAt: string };
 export type Wallet = { pendingPaise: number; availablePaise: number; minPayoutPaise: number; conversions: Conversion[]; payouts: Payout[] };
 
+export type Drop = { id: string; offerId: string; title: string; bps: number; publicBps: number; memberBps: number; slots: number; left: number; startsAt: string; endsAt: string; orderCapPaise: number; holdMinutes: number; brand: Offer["brand"] };
+export type Drops = { items: Drop[]; now: string };
+export type MyDrops = { reminders: string[]; claims: { dropId: string; status: "held" | "ordered"; expiresAt: string }[] };
+export type Notifications = { items: { id: string; title: string; body: string; href: string; unread: boolean; createdAt: string }[]; unread: number };
+export type StudioDrop = { id: string; offerTitle: string; bps: number; slots: number; taken: number; orders: number; reminders: number; startsAt: string; endsAt: string; status: "review" | "approved" | "rejected" | "cancelled" };
+
 export type StudioOffer = Omit<Offer, "brand"> & { status: "review" | "live" | "paused" | "rejected"; landingUrl: string; budgetPaise: number; spentPaise: number; clicks: number; orders: number; salesPaise: number };
 export type Studio = {
   brand: (Brand & { status: "review" | "approved" | "suspended"; fundsPaise: number }) | null;
   offers: StudioOffer[];
+  drops: StudioDrop[];
   daily: { day: string; clicks: number; orders: number; salesPaise: number }[];
 };
 export type AdminQueue = {
   brands: (Brand & { status: string; ownerEmail: string; fundsPaise: number })[];
   offers: { id: string; title: string; brandName: string; landingUrl: string; memberBps: number; publicBps: number; sharerBps: number; budgetPaise: number }[];
   payouts: (Payout & { email: string })[];
+  drops: { id: string; brandName: string; offerTitle: string; bps: number; slots: number; startsAt: string; endsAt: string; fundsPaise: number; maxCostPaise: number }[];
   revenuePaise: number;
+  deadDeliveries: number;
 };

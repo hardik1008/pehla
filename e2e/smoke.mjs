@@ -31,11 +31,20 @@ await d.page.getByText("₹162.25").first().waitFor(); await d.shot("wallet", tr
 await d.page.getByLabel("Amount in rupees").fill("100"); await d.page.getByLabel("UPI ID").fill("student@bank");
 await d.page.getByRole("button", { name: "Withdraw" }).click(); await d.page.getByText("on its way").waitFor();
 
+await d.page.getByRole("link", { name: /Updates/ }).click(); await d.page.getByText("₹162.25 is on its way").first().waitFor(); await d.shot("updates", true);
+const r = await open(1280, 860);
+await r.page.goto(`${base}/login`); await r.login(`drop${Date.now()}@mail.example`); await r.page.getByRole("button", { name: "Remind me" }).click(); await r.page.getByRole("button", { name: "We’ll remind you" }).waitFor();
+await r.page.getByRole("button", { name: "Claim a place" }).click(); await r.page.waitForURL("**/demo-store**"); await r.page.goto(base);
+await r.page.getByText("Your place is held for").waitFor(); await r.shot("drops"); await r.page.getByRole("button", { name: "Go to the store" }).click();
+await r.page.getByRole("button", { name: /Place order/ }).click(); await r.page.getByRole("link", { name: "See your wallet" }).click(); await r.page.getByText("₹399.50").first().waitFor();
+await r.page.goto(base); await r.page.getByText("You got one").waitFor();
+
 const f = await open(1280, 860);
 await f.page.goto(`${base}/login?next=/studio`); await f.login("founder@campus.example"); await f.page.waitForURL("**/studio");
 await f.page.getByText("Funds left").waitFor(); await f.shot("studio", true);
 await f.page.getByRole("button", { name: "New offer" }).click(); await f.page.getByLabel("Title").fill("Festival cashback"); await f.page.getByLabel("Link shoppers land on").fill("http://localhost:3000/demo-store?x=1");
 await f.shot("offer-form", true); await f.page.getByRole("button", { name: "Send for review" }).click(); await f.page.getByText(/In review/).first().waitFor();
+await f.page.getByRole("button", { name: "New drop" }).click(); await f.page.getByLabel("Starts").fill(new Date(Date.now() + (3 + Math.random() * 300) * 864e5).toISOString().slice(0, 16)); await f.shot("drop-form", true); await f.page.getByRole("button", { name: "Send for review" }).click(); await f.page.getByText(/for 50 buyers/).first().waitFor();
 
 const a = await open(1280, 860);
 await a.page.goto(`${base}/login?next=/admin`); await a.login("admin@campus.example"); await a.page.getByText("Festival cashback").first().waitFor(); await a.shot("admin", true);

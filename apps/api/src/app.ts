@@ -26,7 +26,8 @@ export async function buildApp() {
   await app.register(helmet, { contentSecurityPolicy: false });
   await app.register(cors, { origin: config.WEB_ORIGIN, credentials: true });
   await app.register(cookie);
-  await app.register(rateLimit, { max: 300, timeWindow: "1 minute", redis, skipOnError: true,
+  // A whole campus can share one address, so the per-address limit only stops floods. Fair use is limited per person on each route.
+  await app.register(rateLimit, { max: 3000, timeWindow: "1 minute", redis, skipOnError: true,
     // The web server renders pages for everyone from one address, so it identifies itself instead of sharing one limit.
     allowList: (req) => !!config.INTERNAL_KEY && req.method === "GET" && req.headers["x-internal-key"] === config.INTERNAL_KEY });
   app.addHook("preHandler", async (req) => checkOrigin(req));

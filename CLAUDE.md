@@ -2,6 +2,8 @@
 - Money is integer paise, rates are integer basis points. Never use floats for money.
 - Balances change only through `post()` in `apps/api/src/ledger.ts`. Every journal has a unique `ref` and sums to zero.
 - New money flows need tests for: repeats, parallel calls, reversal, and `ledgerIsSound()`.
+- To tell someone about a change, call `emit()` inside the same transaction, after `post()`. Never send mail or push from a request.
+- Lock order is claim, drop, accounts, offers. Keep it, or concurrent orders will deadlock.
 - Never edit an applied migration. Add the next numbered file.
 - Validate input with zod at the route. Throw `HttpError` with a message a shopper could act on.
 - Endpoints go in `packages/shared/src/client.ts` so web and mobile stay in step.
