@@ -30,6 +30,7 @@ Sign in as `student@campus.example`, `founder@campus.example` or `admin@campus.e
 createdb -h localhost -U postgres pehla_test
 pnpm typecheck && pnpm test
 # These need Playwright, a seeded database and `pnpm dev` running
+node e2e/stress.mjs    # awful content, tiny screens, double taps, a failing server
 node e2e/smoke.mjs     # shopper and founder pages
 node e2e/onboard.mjs   # a new startup from sign-up to refund, plus the admin app
 node e2e/auth.mjs      # phone codes and passkeys

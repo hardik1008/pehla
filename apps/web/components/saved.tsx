@@ -1,17 +1,22 @@
 "use client";
+import { lastWins } from "@pehla/shared";
 import { api } from "@pehla/web-ui/api";
 import { useUser } from "@pehla/web-ui/user";
 import { usePathname, useRouter } from "next/navigation";
-import { createContext, useCallback, useContext, useEffect, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 const C = createContext<{ saved: Set<string>; save: (slug: string) => Promise<void> }>({ saved: new Set(), save: async () => {} });
 export const useSaved = () => useContext(C);
 export function SavedProvider({ children }: { children: React.ReactNode }) {
   const { user, who } = useUser(), router = useRouter(), path = usePathname(), [saved, setSaved] = useState(new Set<string>());
+  const now = useRef(saved); now.current = saved;
+  const put = useCallback((slug: string, on: boolean) => { const n = new Set(now.current); if (on) n.add(slug); else n.delete(slug); now.current = n; setSaved(n); }, []), send = useMemo(() => lastWins(api.save, put), [put]);
   useEffect(() => { if (user) api.backed().then((b) => setSaved(new Set(b.saved.map((s) => s.brand.slug))), () => {}); else setSaved(new Set()); }, [user?.id]);
   const save = useCallback(async (slug: string) => {
-    if (!(await who())) return router.push(`/login?next=${encodeURIComponent(path)}`);
-    const on = !saved.has(slug), flip = (to: boolean) => setSaved((s) => { const n = new Set(s); if (to) n.add(slug); else n.delete(slug); return n; });
-    flip(on); await api.save(slug, on).catch(() => flip(!on));
-  }, [who, saved, path, router]);
+    const me = await who().catch(() => undefined);
+    if (me === undefined) return; // can't reach the server, so nothing changes
+    if (!me) return router.push(`/login?next=${encodeURIComponent(path)}`);
+    const on = !now.current.has(slug);
+    put(slug, on); await send(slug, on);
+  }, [who, path, router, put, send]);
   return <C value={{ saved, save }}>{children}</C>;
 }

@@ -10,15 +10,33 @@ export type Visit = { url: string; code: string | null };
 type PasskeyStart = { challengeId: string; options: any };
 type Options = { baseUrl: string; headers?: () => Record<string, string> | Promise<Record<string, string>>; fetch?: typeof fetch };
 
+/** Gives up on a server that never answers, so no button stays stuck. */
+async function patient<T>(ms: number, work: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  const stop = new AbortController(), timer = setTimeout(() => stop.abort(), ms);
+  try { return await work(stop.signal); } finally { clearTimeout(timer); }
+}
+const offline = () => { throw new ApiError(0, "offline", "Can't reach Pehla. Check your connection and try again."); };
+/** Quick taps on one switch: requests go one at a time and the last tap wins. `undo` runs only if that one fails. */
+export function lastWins(send: (key: string, on: boolean) => Promise<unknown>, undo: (key: string, on: boolean) => void) {
+  const want = new Map<string, boolean>(), busy = new Set<string>();
+  return async (key: string, on: boolean) => {
+    want.set(key, on);
+    if (busy.has(key)) return;
+    busy.add(key);
+    try { while (want.has(key)) { const v = want.get(key)!; want.delete(key); await send(key, v).catch(() => { if (!want.has(key)) undo(key, !v); }); } } finally { busy.delete(key); }
+  };
+}
 export function createClient({ baseUrl, headers, fetch: f = fetch }: Options) {
   async function call<T>(method: string, path: string, body?: unknown, extra: Record<string, string> = {}): Promise<T> {
-    const res = await f(baseUrl + path, {
-      method,
-      credentials: "include",
-      headers: { ...(body === undefined ? {} : { "content-type": "application/json" }), ...(await headers?.()), ...extra },
-      body: body === undefined ? undefined : JSON.stringify(body),
-    }).catch(() => { throw new ApiError(0, "offline", "Can't reach Pehla. Check your connection and try again."); });
-    const data = (await res.json().catch(() => null)) as any;
+    const h = await headers?.(), { res, data } = await patient(20_000, async (signal) => {
+      const res = await f(baseUrl + path, {
+        method, signal, credentials: "include",
+        headers: { ...(body === undefined ? {} : { "content-type": "application/json" }), ...h, ...extra },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      }).catch(offline);
+      // Cut off half way through a good answer: we can't tell what happened, so say so.
+      return { res, data: (await res.json().catch(() => (res.ok ? offline() : null))) as any };
+    });
     if (!res.ok) throw new ApiError(res.status, data?.code ?? "error", data?.message ?? "Something went wrong. Try again.");
     return data as T;
   }
@@ -85,9 +103,9 @@ export function createClient({ baseUrl, headers, fetch: f = fetch }: Options) {
     answerMissing: (id: string, d: { approve: true } | { approve: false; reason: string }) => call("POST", `/v1/studio/missing/${id}`, d),
     replyReview: (id: string, reply: string) => call("POST", `/v1/studio/reviews/${id}/reply`, { reply }),
     shareTraction: (on: boolean) => call("POST", "/v1/studio/traction", { on }),
-    arrangePhotos: (ids: string[]) => call("POST", "/v1/studio/photos/arrange", { ids }),
+    arrangePhotos: (ids: string[], remove?: string) => call("POST", "/v1/studio/photos/arrange", { ids, remove }),
     addPhoto: async (file: Blob) => {
-      const res = await f(`${baseUrl}/v1/studio/photos`, { method: "POST", credentials: "include", headers: { "content-type": file.type, ...(await headers?.()) }, body: file }).catch(() => { throw new ApiError(0, "offline", "Can't reach Pehla. Check your connection and try again."); });
+      const h = await headers?.(), res = await patient(120_000, (signal) => f(`${baseUrl}/v1/studio/photos`, { method: "POST", signal, credentials: "include", headers: { "content-type": file.type, ...h }, body: file })).catch(offline);
       const data = (await res.json().catch(() => null)) as any;
       if (!res.ok) throw new ApiError(res.status, data?.code ?? "error", data?.message ?? "That photo is too big. Use one under 10 MB.");
       return data as { id: string };

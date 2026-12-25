@@ -20,11 +20,13 @@ const NewOffer = z.object({
   publicBps: bps("Cashback", 100), memberBps: bps("The campus rate", 100), sharerBps: bps("The sharing reward"),
   orderCapPaise: z.number().int().min(100_00).max(1e9), holdDays: z.number().int().min(0).max(90), budgetPaise: z.number().int().min(500_00, "The budget must be at least ₹500.").max(1e10),
   endsAt: z.iso.datetime().nullish(),
-}).refine((o) => o.memberBps >= o.publicBps, "The campus rate can't be lower than the public rate.");
+}).refine((o) => o.memberBps >= o.publicBps, "The campus rate can't be lower than the public rate.")
+  .refine((o) => o.memberBps + o.sharerBps + config.platformBps <= 9000, `Cashback, sharing and our ${config.platformBps / 100}% fee can’t add up to more than 90%.`)
+  .refine((o) => !o.endsAt || Date.parse(o.endsAt) > Date.now(), "The end date has passed.");
 
 const NewDrop = z.object({ offerId: z.uuid(), bps: bps("Drop cashback", 100), slots: z.number().int().min(5, "Offer at least 5 places.").max(1000, "Offer at most 1,000 places."), startsAt: z.iso.datetime().transform((s) => new Date(s)), endsAt: z.iso.datetime().transform((s) => new Date(s)) })
-  .refine((d) => d.startsAt.getTime() > Date.now() - 60_000, "The start time has passed.")
-  .refine((d) => { const h = (d.endsAt.getTime() - d.startsAt.getTime()) / 3600_000; return h >= 0.25 && h <= 168; }, "A drop lasts between 15 minutes and 7 days.");
+  .refine((d) => +d.startsAt > Date.now() - 60_000, "The start time has passed.")
+  .refine((d) => { const h = (+d.endsAt - +d.startsAt) / 3600_000; return h >= 0.25 && h <= 168; }, "A drop lasts between 15 minutes and 7 days.");
 
 export async function myBrand(userId: string) {
   const [b] = await q(pool, "select * from brands where owner_id = $1", [userId]);

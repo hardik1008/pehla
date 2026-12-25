@@ -2,11 +2,11 @@ import { createHmac } from "node:crypto";
 import { z } from "zod";
 import { same } from "../crypto";
 
-/** What any store message boils down to. The rest of the engine only knows these four. */
+/** What any store message boils down to. The rest of the engine only knows these four. `at` is when the store last changed the order, if it says. */
 export type StoreEvent =
-  | { type: "order"; click: string | null; orderId: string; amountPaise: number }
-  | { type: "refund"; orderId: string; refundId: string; amountPaise: number; soFar?: boolean }
-  | { type: "cancel"; orderId: string }
+  | { type: "order"; click: string | null; orderId: string; amountPaise: number; at?: string }
+  | { type: "refund"; orderId: string; refundId: string; amountPaise: number; soFar?: boolean; at?: string }
+  | { type: "cancel"; orderId: string; at?: string }
   | { type: "ignore"; reason: string; orderId?: string };
 export type Incoming = { headers: Record<string, unknown>; raw: string; query: Record<string, string> };
 export type Settings = Record<string, any>;
@@ -65,14 +65,16 @@ export const ADAPTERS = {
     read(m) {
       const o = JSON.parse(m.raw), orderId = String(o.id);
       if (!/^order\./.test(String(m.headers["x-wc-webhook-topic"]))) return { type: "ignore", reason: "We only use order updates.", orderId };
-      if (["cancelled", "refunded", "failed", "trash"].includes(o.status)) return { type: "cancel", orderId };
+      const at = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d$/.test(o.date_modified_gmt) ? `${o.date_modified_gmt}Z` : undefined;
+      // A failed payment can be tried again. The times tell which message is newer.
+      if (["cancelled", "refunded", "failed", "trash"].includes(o.status)) return { type: "cancel", orderId, at };
       // WooCommerce sends the whole order again with every refund listed, each with a negative total. Adding them up means a lost message can’t hide one.
       const refunds = (o.refunds ?? []) as any[];
-      if (refunds.length && ["processing", "completed"].includes(o.status)) return { type: "refund", orderId, refundId: refunds.map((r) => r.id).sort().join("+").slice(0, 200), amountPaise: refunds.reduce((n, r) => n + paise(String(r.total).replace("-", "")), 0), soFar: true };
+      if (refunds.length && ["processing", "completed"].includes(o.status)) return { type: "refund", orderId, refundId: refunds.map((r) => r.id).sort().join("+").slice(0, 200), amountPaise: refunds.reduce((n, r) => n + paise(String(r.total).replace("-", "")), 0), soFar: true, at };
       if (!["processing", "completed"].includes(o.status)) return { type: "ignore", reason: `The order is still ${o.status}.`, orderId };
       if (o.currency !== "INR") return { type: "ignore", reason: "Only orders in rupees earn cashback.", orderId };
       const meta = (k: string) => (o.meta_data ?? []).find((x: any) => x.key === k)?.value;
-      return { type: "order", orderId, amountPaise: paise(o.total) - (paise(o.shipping_total) || 0) - (paise(o.shipping_tax) || 0), click: plain(meta("pehla_click") ?? meta("_pehla_click")) ?? inUrl(meta("_wc_order_attribution_session_entry")) };
+      return { type: "order", orderId, amountPaise: paise(o.total) - (paise(o.shipping_total) || 0) - (paise(o.shipping_tax) || 0), click: plain(meta("pehla_click") ?? meta("_pehla_click")) ?? inUrl(meta("_wc_order_attribution_session_entry")), at };
     },
   },
 

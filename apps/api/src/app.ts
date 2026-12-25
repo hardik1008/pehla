@@ -19,10 +19,12 @@ import { studioRoutes } from "./routes/studio";
 import { userRoutes } from "./routes/user";
 import { whatsappRoutes } from "./routes/whatsapp";
 
+// The database is overloaded, restarting or out of reach. Orders and withdrawals carry their own id, so sending one again is safe.
+const BUSY = new Set(["40P01", "40001", "57014", "55P03", "53300", "57P01", "57P02", "57P03", "ECONNREFUSED", "ECONNRESET"]);
 export async function buildApp() {
   const app = Fastify({
     trustProxy: (_ip: string, hop: number) => hop < config.TRUST_PROXY_HOPS, bodyLimit: 64 * 1024,
-    logger: config.NODE_ENV === "test" ? false : { redact: ["req.headers.authorization", "req.headers.cookie"] },
+    logger: config.NODE_ENV === "test" ? { level: "error" } : { redact: ["req.headers.authorization", "req.headers.cookie"] },
   });
   const redis = config.REDIS_URL ? new Redis(config.REDIS_URL, { maxRetriesPerRequest: 1 }) : undefined;
   redis?.on("error", (e) => app.log.error(e, "redis"));
@@ -30,10 +32,17 @@ export async function buildApp() {
   await app.register(helmet, { contentSecurityPolicy: false });
   await app.register(cors, { origin: [config.WEB_ORIGIN, config.ADMIN_ORIGIN], credentials: true });
   await app.register(cookie);
+  await app.register(rateLimit, { global: false, redis, skipOnError: true });
   // A whole campus can share one address, so the per-address limit only stops floods. Fair use is limited per person on each route.
-  await app.register(rateLimit, { max: 3000, timeWindow: "1 minute", redis, skipOnError: true,
+  // It is counted apart from those, so a made-up sign-in token can't get around both.
+  const flood = app.createRateLimit({ max: 3000, timeWindow: "1 minute", keyGenerator: (r) => `ip:${r.ip}` });
+  app.addHook("onRequest", async (req) => {
+    if (req.routeOptions.config?.rateLimit === false) return;
     // The web server renders pages for everyone from one address, so it identifies itself instead of sharing one limit.
-    allowList: (req) => !!config.INTERNAL_KEY && req.method === "GET" && req.headers["x-internal-key"] === config.INTERNAL_KEY });
+    if (config.INTERNAL_KEY && req.method === "GET" && req.headers["x-internal-key"] === config.INTERNAL_KEY) return;
+    const l = await flood(req).catch(() => null);
+    if (l && !l.isAllowed && l.isExceeded) throw new HttpError(429, "slow_down", "Too many tries. Wait a minute and try again.");
+  });
   app.addHook("preHandler", async (req) => checkOrigin(req));
   app.setErrorHandler((e: any, req, reply) => {
     if (e instanceof ZodError) {
@@ -43,7 +52,9 @@ export async function buildApp() {
     if (e instanceof HttpError) return reply.code(e.statusCode).send({ code: e.code, message: e.message });
     if (e.statusCode === 429) return reply.code(429).send({ code: "slow_down", message: "Too many tries. Wait a minute and try again." });
     if (e.statusCode >= 400 && e.statusCode < 500) return reply.code(e.statusCode).send({ code: "bad_request", message: e.message });
+    if (e.code === "22021" || e.code === "22P05") return reply.code(400).send({ code: "invalid", message: "That has a character we can’t save. Remove it and try again." });
     req.log.error(e);
+    if (BUSY.has(e.code) || /timeout exceeded when trying to connect|Connection terminated/.test(e.message)) return reply.code(503).header("retry-after", "2").send({ code: "busy", message: "We’re very busy right now. Try again in a moment." });
     return reply.code(500).send({ code: "server", message: "Something went wrong on our side. Try again in a moment." });
   });
   app.get("/healthz", { config: { rateLimit: false } }, async () => ({ ok: true }));

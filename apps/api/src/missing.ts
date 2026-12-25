@@ -9,11 +9,13 @@ export async function reportMissing(userId: string, i: { clickId: string; orderR
   return tx(async (c) => {
     // One at a time per person, so the limits below can't be raced.
     await c.query("select pg_advisory_xact_lock(hashtextextended($1, 11))", [userId]);
-    const [k] = await q(c, `select k.*, b.name, b.owner_id, k.created_at > now() - make_interval(days => $3) fresh, exists (select 1 from conversions v where v.click_id = k.id and v.external_id = $4) tracked
-      from clicks k join brands b on b.id = k.brand_id where k.id = $1 and k.user_id = $2 and not k.is_test`, [i.clickId, userId, config.attributionDays, i.orderRef]);
+    const [k] = await q(c, `select k.*, b.name, b.owner_id, k.created_at > now() - make_interval(days => $3) fresh, exists (select 1 from conversions v where v.click_id = k.id and v.external_id = $4) tracked,
+        -- The store may number it differently and leave delivery out of the price.
+        exists (select 1 from conversions v where v.click_id = k.id and v.amount_paise between $5 * 0.7 and $5) same
+      from clicks k join brands b on b.id = k.brand_id where k.id = $1 and k.user_id = $2 and not k.is_test`, [i.clickId, userId, config.attributionDays, i.orderRef, i.amountPaise]);
     if (!k) throw notFound("We can’t find that visit.");
     if (!k.fresh) throw bad("too_late", `You can report a missing order for ${config.attributionDays} days after you visit the store.`);
-    if (k.tracked) throw conflict("tracked", "That order is already in your wallet.");
+    if (k.tracked || k.same) throw conflict("tracked", "That order is already in your wallet.");
     if ((await q(c, "select 1 from conversions where brand_id = $1 and external_id = $2", [k.brand_id, i.orderRef])).length) throw conflict("used", "That order number has already earned cashback.");
     const [n] = await q(c, "select count(*) n from missing_orders where user_id = $1 and status in ('open','escalated')", [userId]);
     if (n.n >= 3) throw conflict("too_many", "You have three reports waiting. We’ll sort those out first.");
@@ -47,11 +49,11 @@ export async function decideMissing(id: string, approve: boolean, reason: string
 export async function escalateMissing(userId: string, id: string) {
   if (!(await pool.query("update missing_orders set status = 'escalated' where id = $1 and user_id = $2 and status = 'declined' and decided_at > now() - interval '30 days'", [id, userId])).rowCount) throw notFound("You can’t ask for another look at this one.");
 }
-/** Runs every minute. Someone who wins this way often gets a person looking at the next one. */
+/** Runs every minute. Someone who wins this way often gets a person looking at the next one, and so does a second order from one visit. */
 export async function settleOverdue(limit = 50): Promise<number> {
-  const due = await q(pool, `select m.id, (select count(*) from missing_orders p where p.user_id = m.user_id and p.auto and p.created_at > now() - interval '90 days') wins from missing_orders m where m.status = 'open' and m.decide_by <= now() order by m.decide_by limit $1`, [limit]);
+  const due = await q(pool, `select m.id, (select count(*) from missing_orders p where p.user_id = m.user_id and p.auto and p.created_at > now() - interval '90 days') wins, exists (select 1 from conversions v where v.click_id = m.click_id) another from missing_orders m where m.status = 'open' and m.decide_by <= now() order by m.decide_by limit $1`, [limit]);
   for (const m of due) {
-    try { if (m.wins < 3) { await decideMissing(m.id, true, null, { auto: true }); continue; } } catch (e) { if (!(e instanceof HttpError)) throw e; }
+    try { if (m.wins < 3 && !m.another) { await decideMissing(m.id, true, null, { auto: true }); continue; } } catch (e) { if (!(e instanceof HttpError)) throw e; }
     await pool.query("update missing_orders set status = 'escalated' where id = $1 and status = 'open'", [m.id]);
   }
   return due.length;

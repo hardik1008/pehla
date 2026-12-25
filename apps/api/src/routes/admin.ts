@@ -9,7 +9,8 @@ import { sharedBalance } from "../ledger";
 import { fundBrand, settlePayout } from "../rewards";
 import { clearFeedCache } from "./public";
 const Id = z.object({ id: z.uuid() });
-const reference = z.string().trim().min(4, "Enter the bank reference.").max(80);
+// Banks print the same reference in different ways, and it must only ever be credited once.
+const reference = z.string().transform((s) => s.replace(/\s+/g, "").toUpperCase()).pipe(z.string().min(4, "Enter the bank reference.").max(80));
 
 export async function adminRoutes(app: FastifyInstance) {
   app.get("/v1/admin/queue", async (req): Promise<AdminQueue> => {
@@ -39,7 +40,7 @@ export async function adminRoutes(app: FastifyInstance) {
         const [d] = await q(c, "select d.*, b.name, b.slug, b.id brand_id from drops d join offers o on o.id = d.offer_id join brands b on b.id = o.brand_id where d.id = $1", [id]);
         for (const s of await q(c, "select user_id from saves where brand_id = $1", [d.brand_id])) await emit(c, "drop.new", `${id}:${s.user_id}`, s.user_id, { brand: d.name, slug: d.slug, bps: d.user_bps, slots: d.slots, startsAt: d.starts_at.toISOString() });
       }
-    });
+    }).catch((e) => { if (e.code === "23P01") throw conflict("overlap", "This offer has another drop at that time."); throw e; });
     clearFeedCache();
     return { ok: true };
   };

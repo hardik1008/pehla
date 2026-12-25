@@ -27,9 +27,8 @@ export function Drops({ slug, sharedBy }: { slug?: string; sharedBy?: string }) 
   const shown = items.filter((d) => (!slug || d.brand.slug === slug) && dropState(d, now, mine) !== "ended");
   if (!shown.length) return null;
   async function act(d: Drop, what: () => Promise<unknown>) {
-    if (!(await who())) return router.push("/login");
     setBusy(d.id); setMsg(undefined);
-    try { await what(); } catch (e) { setMsg({ id: d.id, text: (e as Error).message }); }
+    try { if (!(await who())) { setBusy(""); return router.push("/login"); } await what(); } catch (e) { setMsg({ id: d.id, text: (e as Error).message }); }
     await loadMine(); setBusy("");
   }
   const { cream, dim } = color;

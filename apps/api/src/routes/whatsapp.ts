@@ -15,7 +15,7 @@ export async function whatsappRoutes(app: FastifyInstance) {
   });
   app.post("/v1/whatsapp/webhook", { config: { rateLimit: false } }, async (req) => {
     const secret = config.WHATSAPP_APP_SECRET, sig = String(req.headers["x-hub-signature-256"] ?? "");
-    if (!secret || !same(Buffer.from(sig), Buffer.from(`sha256=${createHmac("sha256", secret).update(req.body as string).digest("hex")}`))) throw new HttpError(401, "bad_signature", "Bad signature.");
+    if (!secret || !same(Buffer.from(sig), Buffer.from(`sha256=${createHmac("sha256", secret).update(String(req.body ?? "")).digest("hex")}`))) throw new HttpError(401, "bad_signature", "Bad signature.");
     const body = JSON.parse(req.body as string);
     for (const v of (body.entry ?? []).flatMap((e: any) => e.changes ?? []).map((c: any) => c.value ?? {})) {
       for (const s of v.statuses ?? []) if (s.status === "failed")

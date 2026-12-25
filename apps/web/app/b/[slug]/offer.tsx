@@ -11,12 +11,12 @@ export function OfferPanel({ offer: o, sharedBy }: { offer: Offer; sharedBy?: st
   const bps = user?.isMember ? o.memberBps : o.publicBps;
   const back = splitOrder(spend * 100, { userBps: bps, sharerBps: 0, platformBps: 0, orderCapPaise: o.orderCapPaise }).cashback;
   async function shop() {
-    if (!(await who())) return router.push(`/login?next=${encodeURIComponent(path + (sharedBy ? `?r=${encodeURIComponent(sharedBy)}` : ""))}`);
+    if (busy) return;
     setBusy(true); setMsg("");
-    try { setVisit(await api.click(o.id, sharedBy)); } catch (e) { setMsg((e as Error).message); } finally { setBusy(false); }
+    try { if (!(await who())) return router.push(`/login?next=${encodeURIComponent(path + (sharedBy ? `?r=${encodeURIComponent(sharedBy)}` : ""))}`); setVisit(await api.click(o.id, sharedBy)); } catch (e) { setMsg((e as Error).message); } finally { setBusy(false); }
   }
   async function shareLink() {
-    const me = await who(); if (!me) return router.push(`/login?next=${encodeURIComponent(path)}`);
+    const me = await who().catch((e: Error) => { setMsg(e.message); }); if (me === undefined) return; if (!me) return router.push(`/login?next=${encodeURIComponent(path)}`);
     const url = `${location.origin}/b/${o.brand.slug}?r=${me.refCode}`;
     try {
       if (navigator.share && matchMedia("(pointer: coarse)").matches) await navigator.share({ title: o.brand.name, url });

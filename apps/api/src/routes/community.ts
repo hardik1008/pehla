@@ -85,10 +85,12 @@ export async function communityRoutes(app: FastifyInstance) {
     const [[t], weeks, [x]] = await Promise.all([
       q(pool, `select count(*) orders, coalesce(sum(amount_paise - refunded_paise),0)::bigint "salesPaise", coalesce(sum(cashback_paise + sharer_paise),0)::bigint "cashbackPaise", coalesce(sum(platform_paise),0)::bigint "feesPaise", count(distinct user_id) buyers,
           count(*) filter (where source <> 'missing') tracked from conversions where status <> 'reversed' and created_at > now() - interval '30 days'`),
-      q(pool, `select to_char(w, 'YYYY-MM-DD') week, (select coalesce(sum(amount_paise - refunded_paise),0)::bigint from conversions v where v.status <> 'reversed' and v.created_at at time zone 'Asia/Kolkata' >= w and v.created_at at time zone 'Asia/Kolkata' < w + interval '7 days') "salesPaise",
-          (select count(distinct user_id) from conversions v where v.status <> 'reversed' and v.created_at at time zone 'Asia/Kolkata' >= w and v.created_at at time zone 'Asia/Kolkata' < w + interval '7 days') buyers
-        from generate_series(date_trunc('week', now() at time zone 'Asia/Kolkata') - interval '11 weeks', date_trunc('week', now() at time zone 'Asia/Kolkata'), interval '1 week') w order by w`),
-      q(pool, `select (select count(*) from (select user_id from conversions where status <> 'reversed' and user_id is not null group by user_id having count(*) > 1) r) repeat, (select count(distinct user_id) from conversions where status <> 'reversed') ever,
+      q(pool, `with sold as (select date_trunc('week', created_at at time zone 'Asia/Kolkata') w, sum(amount_paise - refunded_paise)::bigint sales, count(distinct user_id) buyers from conversions
+          where status <> 'reversed' and created_at >= (date_trunc('week', now() at time zone 'Asia/Kolkata') - interval '11 weeks') at time zone 'Asia/Kolkata' group by 1)
+        select to_char(g.w, 'YYYY-MM-DD') week, coalesce(sales, 0)::bigint "salesPaise", coalesce(buyers, 0) buyers
+        from generate_series(date_trunc('week', now() at time zone 'Asia/Kolkata') - interval '11 weeks', date_trunc('week', now() at time zone 'Asia/Kolkata'), interval '1 week') g(w) left join sold using (w) order by g.w`),
+      q(pool, `with b as (select count(*) n from conversions where status <> 'reversed' and user_id is not null group by user_id)
+        select (select count(*) from b where n > 1) repeat, (select count(*) from b) ever,
         (select count(*) from connections where status = 'live') live, (select count(*) from connections where status = 'failing') failing, (select count(*) from users where deleted_at is null) people`)]);
     return { ...t, weeks, repeatBuyers: x.repeat, buyersEver: x.ever, storesLive: x.live, storesFailing: x.failing, people: x.people };
   });

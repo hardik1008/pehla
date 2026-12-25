@@ -23,6 +23,7 @@ async function tidy() {
   // Undelivered events are kept until someone looks at them.
   await pool.query("delete from events e where created_at < now() - interval '90 days' and not exists (select 1 from deliveries d where d.event_id = e.id and d.status <> 'done')");
   await pool.query("delete from inbound where created_at < now() - interval '90 days'");
+  await pool.query("delete from early_returns where created_at < now() - interval '60 days'");
   await pool.query("delete from devices where seen_at < now() - interval '270 days'");
 }
 /** Repeats a batch job until it has nothing left. */

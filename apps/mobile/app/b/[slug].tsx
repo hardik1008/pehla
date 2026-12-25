@@ -31,9 +31,8 @@ function OfferPanel({ o, sharedBy }: { o: Offer; sharedBy?: string }) {
   const { user, who } = useSession(), visit = useVisit(), [spend, setSpend] = useState(1000), [busy, setBusy] = useState(false), [error, setError] = useState("");
   const bps = user?.isMember ? o.memberBps : o.publicBps, back = splitOrder(spend * 100, { userBps: bps, sharerBps: 0, platformBps: 0, orderCapPaise: o.orderCapPaise }).cashback;
   async function shop() {
-    if (!(await who())) return router.push("/login");
     setBusy(true); setError("");
-    try { await visit(o.brand.name, await api.click(o.id, sharedBy)); } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
+    try { if (!(await who())) return router.push("/login"); await visit(o.brand.name, await api.click(o.id, sharedBy)); } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   }
   const share = () => user ? Share.share({ message: `${pct(o.publicBps)} back at ${o.brand.name}: ${WEB_URL}/b/${o.brand.slug}?r=${user.refCode}` }).catch(() => {}) : router.push("/login");
   const row = (k: string, v: string) => <View style={{ flexDirection: "row", justifyContent: "space-between", gap: 16, paddingVertical: 11, borderTopWidth: 1, borderColor: color.line }}><Text v="soft">{k}</Text><Text v="semi" style={{ flexShrink: 1, textAlign: "right" }}>{v}</Text></View>;

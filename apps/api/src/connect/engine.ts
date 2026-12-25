@@ -88,6 +88,7 @@ async function handleTest(brandId: string, e: StoreEvent): Promise<string | null
 }
 
 // ---------- Receiving ----------
+const MAX_ORDER = 10_00_00_000_00;
 type Result = { id: string; status: string; duplicate?: boolean };
 /** Every message from every kind of store ends up here, and every one is written down with its outcome. */
 export async function ingest(brandId: string, source: Method, e: StoreEvent): Promise<Result> {
@@ -99,12 +100,16 @@ export async function ingest(brandId: string, source: Method, e: StoreEvent): Pr
     if (e.type === "order") {
       if (!e.click) { await log("ignored", "This order didn’t come from Pehla."); return { id: "", status: "ignored" }; }
       if (!Number.isSafeInteger(e.amountPaise) || e.amountPaise <= 0) throw bad("amount", "The order has no amount.");
-      const r = await recordOrder(brandId, { clickId: e.click, orderId: e.orderId, amountPaise: e.amountPaise }, { source });
+      if (e.amountPaise > MAX_ORDER) throw bad("amount", "Orders over ₹10 crore can’t be recorded.");
+      const r = await recordOrder(brandId, { clickId: e.click, orderId: e.orderId, amountPaise: e.amountPaise }, { source, at: e.at });
       await log(r.duplicate ? "repeat" : "recorded", null);
       return r;
     }
-    const r = e.type === "cancel" ? await reverseOrder(brandId, e.orderId) : await refundOrder(brandId, e);
-    await log("returned", null);
+    // Webhooks can overtake each other. Callers of our own API are told the order is unknown, so they can send it again.
+    const how = { keep: source === "shopify" || source === "woocommerce", at: e.at };
+    const r = e.type === "cancel" ? await reverseOrder(brandId, e.orderId, how) : await refundOrder(brandId, e, how);
+    if (r.status === "waiting") await log("ignored", "We don’t have this order. If it arrives later, we’ll count this return.");
+    else await log("returned", null);
     return r;
   } catch (x) {
     if (x instanceof HttpError) await log("rejected", x.message);

@@ -1,5 +1,6 @@
 import { router } from "expo-router";
-import { createContext, useContext, useEffect, useState } from "react";
+import { lastWins } from "@pehla/shared";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { Pressable } from "react-native";
 import Svg, { Path } from "react-native-svg";
 import { api } from "./api";
@@ -10,8 +11,9 @@ const C = createContext<Ctx>({ saved: new Set(), save: () => {} });
 export function SavedProvider({ children }: { children: React.ReactNode }) {
   const { user } = useSession(), [saved, setSaved] = useState<ReadonlySet<string>>(new Set());
   useEffect(() => { let on = true; setSaved(new Set()); if (user) api.backed().then((d) => { if (on) setSaved(new Set(d.saved.map((s) => s.brand.slug))); }, () => {}); return () => { on = false; }; }, [user?.id]);
-  const put = (slug: string, on: boolean) => setSaved((s) => { const n = new Set(s); if (on) n.add(slug); else n.delete(slug); return n; });
-  const save = (slug: string) => { if (!user) return router.push("/login"); const on = !saved.has(slug); tap(); put(slug, on); api.save(slug, on).catch(() => put(slug, !on)); };
+  const now = useRef(saved); now.current = saved;
+  const put = useCallback((slug: string, on: boolean) => { const n = new Set(now.current); if (on) n.add(slug); else n.delete(slug); now.current = n; setSaved(n); }, []), send = useMemo(() => lastWins(api.save, put), [put]);
+  const save = (slug: string) => { if (!user) return router.push("/login"); const on = !now.current.has(slug); tap(); put(slug, on); send(slug, on); };
   return <C value={{ saved, save }}>{children}</C>;
 }
 export const useSaved = () => useContext(C);

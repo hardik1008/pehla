@@ -16,7 +16,7 @@ const uuid = z.uuid("That link isn't valid.");
 const ref = z.string().max(20).optional();
 // Limits follow the person, not the address: a campus shares one.
 const person = (r: any) => { const t = sessionToken(r); return t ? `s:${sha256(t).toString("base64url")}` : `ip:${r.ip}`; };
-const perPerson = (max: number) => ({ config: { rateLimit: { max, timeWindow: "1 minute", keyGenerator: person } } });
+export const perPerson = (max: number) => ({ config: { rateLimit: { max, timeWindow: "1 minute", keyGenerator: person } } });
 export async function userRoutes(app: FastifyInstance) {
   app.post("/v1/clicks", perPerson(60), async (req) => {
     const b = z.object({ offerId: uuid, ref }).parse(req.body);

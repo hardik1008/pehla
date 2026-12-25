@@ -12,6 +12,7 @@ import { bad, conflict, HttpError, notFound } from "../errors";
 import { decideMissing } from "../missing";
 import { categoryId, clearFeedCache } from "./public";
 import { link, myBrand } from "./studio";
+import { perPerson } from "./user";
 
 const Method_ = z.enum(Object.keys(ADAPTERS) as [Method, ...Method[]]);
 const Setup = z.object({ method: Method_, settings: z.record(z.string(), z.unknown()).default({}), secret: z.string().trim().min(8, "That secret looks too short.").max(200).optional() });
@@ -54,7 +55,9 @@ export async function connectRoutes(app: FastifyInstance) {
     if (x?.method !== "manual") throw conflict("method", "Your store reports orders by itself.");
     const [k] = await q(pool, "select id from clicks where code = $1 and brand_id = $2", [o.code, b.id]);
     if (!k) throw notFound("We don’t know that code. Check it with your customer.");
-    const r = await ingest(b.id, "manual", { type: "order", click: k.id, orderId: o.code, amountPaise: o.amountPaise });
+    // After a cancelled entry the same code can be used again, so a wrong amount can be put right.
+    const [{ n }] = await q(pool, "select count(*) n from conversions where click_id = $1 and status = 'reversed'", [k.id]) as any;
+    const r = await ingest(b.id, "manual", { type: "order", click: k.id, orderId: n ? `${o.code}-${n + 1}` : o.code, amountPaise: o.amountPaise });
     if (r.status === "test") { await retestClears(b.id); clearFeedCache(); }
     return { status: r.status };
   });
@@ -93,16 +96,22 @@ export async function connectRoutes(app: FastifyInstance) {
   // ---------- Photos ----------
   await app.register(async (photos) => {
     photos.addContentTypeParser(["image/jpeg", "image/png", "image/webp"], { parseAs: "buffer", bodyLimit: 10 * 1024 * 1024 }, (_r, body, done) => done(null, body));
-    photos.post("/v1/studio/photos", async (req) => {
+    photos.post("/v1/studio/photos", perPerson(20), async (req) => {
       const b = await myBrand((await requireUser(req)).id);
       if (!Buffer.isBuffer(req.body)) throw bad("type", "Use a JPG, PNG or WebP photo.");
       return { id: await savePhoto(b.id, req.body) };
     });
   });
   app.post("/v1/studio/photos/arrange", async (req) => {
-    const b = await myBrand((await requireUser(req)).id), { ids } = z.object({ ids: z.array(z.string()).max(6) }).parse(req.body);
-    if (new Set(ids).size !== ids.length || ids.some((i) => !b.photos.includes(i))) throw bad("photos", "Those photos don’t match. Reload and try again.");
-    await pool.query("update brands set photos = $2 where id = $1", [b.id, ids]);
+    const b = await myBrand((await requireUser(req)).id), { ids, remove } = z.object({ ids: z.array(z.string()).max(6), remove: z.string().optional() }).parse(req.body);
+    await tx(async (c) => {
+      const [{ photos }] = await q<{ photos: string[] }>(c, "select photos from brands where id = $1 for update", [b.id]) as any;
+      if (new Set(ids).size !== ids.length || ids.some((i) => !photos.includes(i))) throw bad("photos", "Those photos don’t match. Reload and try again.");
+      // One that was just uploaded in another tab isn't on this list yet. Only the photo they chose to remove goes.
+      const next = [...ids, ...photos.filter((p: string) => !ids.includes(p))].filter((p) => p !== remove);
+      await c.query("update brands set photos = $2 where id = $1", [b.id, next]);
+      await c.query("delete from images where brand_id = $1 and id <> all($2)", [b.id, next]);
+    });
     clearFeedCache();
     return { ok: true };
   });
@@ -136,6 +145,7 @@ export async function connectRoutes(app: FastifyInstance) {
   app.post("/v1/admin/reviews/:id/hide", async (req) => {
     const admin = await requireAdmin(req), { id } = Id.parse(req.params);
     await tx(async (c) => {
+      await c.query("select 1 from brands where id = (select brand_id from reviews where id = $1) for no key update", [id]); // the same order as writing a review
       const [r] = await q(c, "update reviews set hidden = true where id = $1 and not hidden returning brand_id, rating", [id]);
       if (!r) throw notFound();
       await c.query("update brands set rating_sum = rating_sum - $2, rating_count = rating_count - 1 where id = $1", [r.brand_id, r.rating]);

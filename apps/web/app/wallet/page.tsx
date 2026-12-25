@@ -23,7 +23,7 @@ export default function WalletPage() {
   const change = (f: (v: string) => void) => (e: React.ChangeEvent<HTMLInputElement>) => { key.current = undefined; f(e.target.value); };
   if (!w) return <section className="band"><h1>Wallet</h1>{error ? <p role="alert" className="error">{error}</p> : <p aria-busy>Loading your wallet…</p>}</section>;
   const can = w.availablePaise >= w.minPayoutPaise;
-  return <><section className="band balance"><div><h1>Ready to withdraw</h1><p className="money">{inr(w.availablePaise)}</p><dl><div><dt>Waiting to unlock</dt><dd>{inr(w.pendingPaise)}</dd></div><div><dt>Earned so far</dt><dd>{inr(w.earnedPaise)}</dd></div></dl></div>
+  return <><section className="band balance"><div><h1>Ready to withdraw</h1><p className="money" style={{ "--n": inr(w.availablePaise).length } as React.CSSProperties}>{inr(w.availablePaise)}</p><dl><div><dt>Waiting to unlock</dt><dd>{inr(w.pendingPaise)}</dd></div><div><dt>Earned so far</dt><dd>{inr(w.earnedPaise)}</dd></div></dl></div>
     <form onSubmit={withdraw}><label htmlFor="amt">Amount in rupees</label><input id="amt" type="number" inputMode="decimal" min={w.minPayoutPaise / 100} max={w.availablePaise / 100} step="0.01" required disabled={!can} value={amount} onChange={change(setAmount)} />
       <label htmlFor="upi">UPI ID</label><input id="upi" required disabled={!can} placeholder="name@bank" autoCapitalize="none" value={upi} onChange={change(setUpi)} />
       <button className="btn big" disabled={!can || busy}>{busy ? "Sending…" : "Withdraw"}</button>{!can && <p>You can withdraw once you have {inr(w.minPayoutPaise)}.</p>}

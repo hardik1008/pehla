@@ -42,7 +42,7 @@ await tellPehla("/v1/orders/reverse", { orderId: "1042" }); // all of it
 | 200 | Already recorded, nothing changed | Nothing |
 | 400 | Bad data, or the click is over 30 days old | Don't retry |
 | 401 | Wrong brand id, secret or clock (5 minutes allowed) | Fix, then retry |
-| 404 | The click or order isn't yours | Don't retry |
+| 404 | The click or order isn't yours, or a return got here before its order | Retry a return once, after its order succeeds |
 | 409 | Same order id with different details, or cashback already released | Don't retry |
 | 429, 5xx, timeout | Temporary | Retry with increasing waits. Retries are safe |
 

@@ -31,9 +31,8 @@ export function Drops({ first, slug, sharedBy }: { first: DropList; slug?: strin
   if (!shown.length) return null;
   const toLogin = () => router.push(`/login?next=${encodeURIComponent(path + (sharedBy ? `?r=${encodeURIComponent(sharedBy)}` : ""))}`);
   async function act(d: Drop, what: () => Promise<unknown>) {
-    if (!(await who())) return toLogin();
     setBusy(d.id); setMsg(undefined);
-    try { await what(); } catch (e) { setMsg({ id: d.id, text: (e as Error).message }); }
+    try { if (!(await who())) { setBusy(""); return toLogin(); } await what(); } catch (e) { setMsg({ id: d.id, text: (e as Error).message }); }
     await loadMine(); setBusy("");
   }
   return <section className="band drops" aria-label="Drops">{leaving && <Leave {...leaving} close={() => setLeaving(undefined)} />}{shown.map((d) => {
