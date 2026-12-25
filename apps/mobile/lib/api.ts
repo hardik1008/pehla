@@ -9,9 +9,10 @@ export async function saveToken(t: string | null) {
   token = t;
   if (native) await (t ? SecureStore.setItemAsync("session", t) : SecureStore.deleteItemAsync("session"));
 }
+export const API_URL = process.env.EXPO_PUBLIC_API_URL ?? "http://localhost:4000";
 export const WEB_URL = process.env.EXPO_PUBLIC_WEB_URL ?? "http://localhost:3000";
 export const api = createClient({
-  baseUrl: process.env.EXPO_PUBLIC_API_URL ?? "http://localhost:4000",
+  baseUrl: API_URL,
   fetch: (url, init) => fetch(url, { ...init, credentials: "omit" }),
   headers: () => ({ "x-client": "mobile", ...(token ? { authorization: `Bearer ${token}` } : {}) }) as Record<string, string>,
 });

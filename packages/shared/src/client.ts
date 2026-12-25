@@ -1,4 +1,4 @@
-import type { AdminQueue, Backed, BrandPage, Business, Connection, ConnectMethod, Drops, MyDrops, Notifications, Offer, Page, PushSettings, PushTopic, Security, Studio, StudioOrders, Traction, Visits, User, Wallet } from "./types";
+import type { AdminPerson, AdminQueue, AdminReview, AuditEntry, Backed, BrandPage, Business, Connection, ConnectMethod, Drops, MyDrops, Notifications, Offer, Page, PushSettings, PushTopic, Security, Studio, StudioOrders, Traction, Visits, User, Wallet } from "./types";
 
 export class ApiError extends Error {
   constructor(public status: number, public code: string, message: string) { super(message); }
@@ -92,6 +92,10 @@ export function createClient({ baseUrl, headers, fetch: f = fetch }: Options) {
       if (!res.ok) throw new ApiError(res.status, data?.code ?? "error", data?.message ?? "That photo is too big. Use one under 10 MB.");
       return data as { id: string };
     },
+    adminPeople: (q: string) => call<{ people: AdminPerson[] }>("GET", `/v1/admin/people?q=${encodeURIComponent(q)}`),
+    adminBlock: (id: string, d: { on: true; reason: string } | { on: false }) => call("POST", `/v1/admin/people/${id}/block`, d),
+    adminReviews: () => call<{ reviews: AdminReview[] }>("GET", "/v1/admin/reviews"),
+    adminActivity: () => call<{ entries: AuditEntry[] }>("GET", "/v1/admin/activity"),
     business: () => call<Business>("GET", "/v1/admin/business"),
     addPartner: (p: unknown) => call<{ id: string; slug: string; secret: string }>("POST", "/v1/admin/partners", p),
     adminConnection: (id: string) => call<{ connection: Connection | null }>("GET", `/v1/admin/brands/${id}/connect`),

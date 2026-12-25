@@ -22,7 +22,7 @@ export function ConfirmProvider({ children }: { children: React.ReactNode }) {
 function Ask({ done }: { done: (ok: boolean) => void }) {
   const [sent, setSent] = useState<CodeSent & { sentTo: string }>(), [code, setCode] = useState(""), [error, setError] = useState(""), [busy, setBusy] = useState(false);
   const go = async () => { setBusy(true); setError(""); try { if (!sent) setSent(await api.confirmCode()); else { await api.confirm(sent.challengeId, code); done(true); return; } } catch (e) { setError((e as Error).message); } setBusy(false); };
-  return <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={{ flex: 1, justifyContent: "flex-end", backgroundColor: "rgba(43,15,23,0.55)" }}><View accessibilityViewIsModal style={{ backgroundColor: "#fff", borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 24, paddingBottom: 40, gap: 14 }}>
+  return <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={{ flex: 1, justifyContent: "flex-end", backgroundColor: "rgba(26,19,18,0.55)" }}><View accessibilityViewIsModal style={{ backgroundColor: "#fff", borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 24, paddingBottom: 40, gap: 14 }}>
     <Text v="h2">Confirm it’s you</Text><Text>{sent ? `We sent a 6-digit code to your ${sent.sentTo.includes("@") ? "email, " : ""}${sent.sentTo}.` : "We check before money moves or your account changes. It lasts ten minutes."}</Text>
     {sent && <CodeField value={code} onChange={setCode} dev={sent.devCode} submit={go} />}<Problem>{error}</Problem>
     <Button title={sent ? "Confirm" : "Send me a code"} busy={busy} onPress={go} /><Button light title="Cancel" onPress={() => done(false)} /></View></KeyboardAvoidingView>;

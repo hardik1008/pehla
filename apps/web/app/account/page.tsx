@@ -2,11 +2,11 @@
 import type { CodeSent, Security } from "@pehla/shared";
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
-import { useConfirm } from "@/components/confirm";
-import { CodeInput, Switch } from "@/components/ui";
-import { useRequireUser, useUser } from "@/components/user";
-import { api } from "@/lib/api";
-import { passkeyAdd, passkeysWork } from "@/lib/passkey";
+import { useConfirm } from "@pehla/web-ui/confirm";
+import { CodeInput, Switch } from "@pehla/web-ui/form";
+import { useRequireUser, useUser } from "@pehla/web-ui/user";
+import { api } from "@pehla/web-ui/api";
+import { passkeyAdd, passkeysWork } from "@pehla/web-ui/passkey";
 import { disablePush } from "@/lib/push";
 const day = (s: string) => new Date(s).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
 export default function Account() {
@@ -17,7 +17,7 @@ export default function Account() {
   if (!user || !s) return <section className="band"><h1>Your account</h1>{error ? <p role="alert" className="error">{error}</p> : <p aria-busy>Loading…</p>}</section>;
   const run = async (f: () => Promise<unknown>, done = "") => { setBusy(true); setError(""); setMsg(""); try { await guard(f); setMsg(done); await load(); } catch (e) { setError((e as Error).message); } finally { setBusy(false); } };
   const contact = (kind: "phone" | "email", name: string, value: string | null, why: string) => <li><div><b>{name}</b><span>{value ?? why}</span></div>{!value && adding !== kind && (kind === "email" || phoneLogin) && <button className="btn small ghost" onClick={() => setAdding(kind)}>Add</button>}</li>;
-  return <section className="band account"><h1>Your account</h1>
+  return <section className="band"><div className="column"><h1>Your account</h1>
     {error && <p role="alert" className="error">{error}</p>}{msg && <p role="status">{msg}</p>}
     <h2>Ways to reach you</h2><ul className="rows">
       {contact("phone", "WhatsApp number", user.phone && `+91 ${user.phone.slice(3)}`, "Sign in with it and get updates there")}
@@ -30,7 +30,8 @@ export default function Account() {
     {passkeysWork() ? <button className={`btn ${s.passkeys.length ? "ghost" : ""}`} disabled={busy} onClick={() => run(passkeyAdd, "Passkey added. Use it next time you sign in.")}>{s.passkeys.length ? "Add another passkey" : "Add a passkey"}</button> : <p className="soft">This browser doesn’t support passkeys.</p>}
     <h2>Where you’re signed in</h2><ul className="rows">{s.sessions.map((x) => <li key={x.id}><div><b>{x.label}</b><span>{x.current ? "This device" : `Last used ${day(x.seenAt)}`}</span></div>{!x.current && <button className="btn small ghost" disabled={busy} onClick={() => run(() => api.revokeSession(x.id), `${x.label} is signed out.`)}>Sign out</button>}</li>)}</ul>
     <div className="acts">{s.sessions.length > 1 && <button className="btn ghost" disabled={busy} onClick={() => run(() => api.revokeSession(null), "Every other device is signed out.")}>Sign out everywhere else</button>}
-      <button className="btn" onClick={async () => { await disablePush().catch(() => {}); await api.logout().catch(() => {}); setUser(null); }}>Sign out</button></div></section>;
+      <button className="btn" onClick={async () => { await disablePush().catch(() => {}); await api.logout().catch(() => {}); setUser(null); }}>Sign out</button></div>
+    <h2>Delete your account</h2><p>This removes your name, contact details and history. <Link href="/delete-account">Delete your account</Link></p></div></section>;
 }
 function Add({ kind, close }: { kind: "phone" | "email"; close: () => void }) {
   const { setUser } = useUser(), guard = useConfirm(), [value, setValue] = useState(""), [agree, setAgree] = useState(false), [sent, setSent] = useState<CodeSent>(), [code, setCode] = useState(""), [error, setError] = useState(""), [busy, setBusy] = useState(false), phone = kind === "phone";

@@ -1,7 +1,6 @@
 import { randomInt } from "node:crypto";
 import type { PoolClient } from "pg";
 import type { Connection } from "@pehla/shared";
-import { config } from "../config";
 import { seal, token, unseal } from "../crypto";
 import { pool, q, tx, type Db } from "../db";
 import { bad, HttpError, notFound } from "../errors";
@@ -182,4 +181,3 @@ export async function retestClears(brandId: string) {
     if (x) { await c.query("update connections set last_order_at = now() where brand_id = $1", [brandId]); await markLive(c, x); }
   });
 }
-export const apiBase = () => config.PUBLIC_API_URL ?? `${config.WEB_ORIGIN}/api`;

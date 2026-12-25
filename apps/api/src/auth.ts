@@ -55,6 +55,7 @@ function deviceLabel(req: FastifyRequest) {
   return req.headers["x-client"] === "mobile" ? `Pehla app on ${os}` : `${find({ "Edg/": "Edge", "OPR/": "Opera", "SamsungBrowser": "Samsung Internet", "Firefox/|FxiOS": "Firefox", "Chrome/|CriOS": "Chrome", "Safari/": "Safari" }) ?? "Browser"} on ${os}`;
 }
 async function openSession(c: PoolClient, req: FastifyRequest, u: any, passkey: boolean) {
+  if (u.blocked_at) throw new HttpError(403, "blocked", "This account is closed to new sign-ins. Contact the Pehla team.");
   const t = token(), label = deviceLabel(req);
   const [before] = await q(c, "select 1 from sessions where user_id = $1 limit 1", [u.id]);
   const [s] = await q(c, `insert into sessions (token_hash, user_id, expires_at, label, confirmed_at, passkey) values ($1,$2, now() + make_interval(hours => $3), $4, now(), $5) returning id`,
@@ -88,7 +89,7 @@ export function currentSession(req: FastifyRequest): Promise<Session | null> {
   let s = seen.get(req);
   if (!s) seen.set(req, s = (async () => {
     const [r] = await q(pool, `select u.*, s.id sid, s.passkey, s.confirmed_at > now() - make_interval(mins => $2) as confirmed, s.seen_at < now() - interval '1 hour' as stale
-      from sessions s join users u on u.id = s.user_id where s.token_hash = $1 and s.expires_at > now() and s.seen_at > now() - make_interval(days => $3)`, [sha256(t), CONFIRM_MINUTES, IDLE_DAYS]);
+      from sessions s join users u on u.id = s.user_id where s.token_hash = $1 and u.blocked_at is null and s.expires_at > now() and s.seen_at > now() - make_interval(days => $3)`, [sha256(t), CONFIRM_MINUTES, IDLE_DAYS]);
     if (!r) return null;
     if (r.stale) await pool.query("update sessions set seen_at = now() where id = $1", [r.sid]);
     return { id: r.sid, user: toUser(r), confirmed: r.confirmed, passkey: r.passkey };
@@ -114,14 +115,18 @@ export async function requireAdmin(req: FastifyRequest): Promise<User> {
   if (s.user.role !== "admin") throw new HttpError(403, "forbidden", "This page is for the Pehla team.");
   if (!s.passkey) {
     if (await hasPasskey(s.user.id)) throw new HttpError(403, "passkey_required", "Admins sign in with a passkey. Sign out, then use yours.");
-    if (isProd) throw new HttpError(403, "passkey_required", "Admins need a passkey. Add one on your account page, then sign in with it.");
+    if (isProd) throw new HttpError(403, "passkey_required", "Admins need a passkey. Add one to continue.");
   }
   return s.user;
 }
+/** For admin actions that move money or lock someone out. */
+export async function requireAdminConfirmed(req: FastifyRequest): Promise<User> { await requireAdmin(req); return (await requireConfirmed(req)).user; }
 /** Cookie sessions only accept writes that come from our own site. */
 export function checkOrigin(req: FastifyRequest) {
   if (["GET", "HEAD", "OPTIONS"].includes(req.method) || bearer(req) || !req.cookies[cookieName]) return;
-  if (req.headers.origin !== config.WEB_ORIGIN) throw new HttpError(403, "bad_origin", "Request blocked.");
+  // Admin actions only count from the admin app, so a flaw in the public site can't reach them.
+  const fromAdmin = req.headers.origin === config.ADMIN_ORIGIN;
+  if (!fromAdmin && (req.headers.origin !== config.WEB_ORIGIN || req.url.startsWith("/v1/admin"))) throw new HttpError(403, "bad_origin", "Request blocked.");
 }
 
 // ---- confirming and linking ----
@@ -172,7 +177,7 @@ export async function passkeyAddOptions(s: Session) {
 export async function addPasskey(req: FastifyRequest, s: Session, challengeId: string, response: any) {
   await checkPasskeyChange(s);
   const expectedChallenge = await takeChallenge(challengeId, "passkey_add", s.user.id);
-  const v = await verifyRegistrationResponse({ response, expectedChallenge, expectedOrigin: config.WEB_ORIGIN, expectedRPID: rpID, requireUserVerification: true }).catch(() => null);
+  const v = await verifyRegistrationResponse({ response, expectedChallenge, expectedOrigin: [config.WEB_ORIGIN, config.ADMIN_ORIGIN], expectedRPID: rpID, requireUserVerification: true }).catch(() => null);
   if (!v?.verified || !v.registrationInfo) throw refused();
   const k = v.registrationInfo.credential, name = deviceLabel(req);
   await tx(async (c) => {
@@ -196,7 +201,7 @@ export async function usePasskey(req: FastifyRequest, challengeId: string, respo
   const expectedChallenge = await takeChallenge(challengeId, "passkey_login", null);
   const [k] = await q(pool, "select k.*, u.role from passkeys k join users u on u.id = k.user_id where k.id = $1", [String(response?.id)]);
   if (!k || (confirming && confirming.user.id !== k.user_id)) throw refused();
-  const v = await verifyAuthenticationResponse({ response, expectedChallenge, expectedOrigin: config.WEB_ORIGIN, expectedRPID: rpID, requireUserVerification: true,
+  const v = await verifyAuthenticationResponse({ response, expectedChallenge, expectedOrigin: [config.WEB_ORIGIN, config.ADMIN_ORIGIN], expectedRPID: rpID, requireUserVerification: true,
     credential: { id: k.id, publicKey: new Uint8Array(k.public_key), counter: k.counter, transports: k.transports } }).catch(() => null);
   if (!v?.verified) throw refused();
   return tx(async (c) => {

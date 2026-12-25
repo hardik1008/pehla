@@ -8,6 +8,37 @@ importers:
 
   .: {}
 
+  apps/admin:
+    dependencies:
+      '@pehla/shared':
+        specifier: workspace:*
+        version: link:../../packages/shared
+      '@pehla/web-ui':
+        specifier: workspace:*
+        version: link:../../packages/web-ui
+      next:
+        specifier: 16.5.3
+        version: 16.5.3(@types/node@22.20.8)(babel-plugin-react-compiler@1.0.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
+      react:
+        specifier: 19.3.0
+        version: 19.3.0
+      react-dom:
+        specifier: 19.3.0
+        version: 19.3.0(react@19.3.0)
+    devDependencies:
+      '@types/node':
+        specifier: ^22.20.8
+        version: 22.20.8
+      '@types/react':
+        specifier: ^19.3.4
+        version: 19.3.4
+      '@types/react-dom':
+        specifier: ^19.3.0
+        version: 19.3.0(@types/react@19.3.4)
+      typescript:
+        specifier: ~5.9.3
+        version: 5.9.3
+
   apps/api:
     dependencies:
       '@fastify/cookie':
@@ -77,18 +108,18 @@ importers:
 
   apps/mobile:
     dependencies:
-      '@expo-google-fonts/bagel-fat-one':
-        specifier: ^0.4.0
-        version: 0.4.0
-      '@expo-google-fonts/figtree':
-        specifier: ^0.4.1
-        version: 0.4.1
+      '@expo-google-fonts/anek-latin':
+        specifier: ^0.4.2
+        version: 0.4.2
       '@pehla/shared':
         specifier: workspace:*
         version: link:../../packages/shared
       expo:
         specifier: ~58.1.5
         version: 58.1.5(@babel/core@7.29.21)(@expo/dom-webview@58.0.2)(@expo/metro-runtime@58.0.19)(expo-router@58.1.2)(react-dom@19.3.0(react@19.3.0))(react-native-web@0.21.4(react-dom@19.3.0(react@19.3.0))(react@19.3.0))(react-native-worklets@0.13.3(@babel/core@7.29.21)(@react-native/metro-config@0.88.2(@babel/core@7.29.21))(react-native@0.88.2(@babel/core@7.29.21)(@react-native/metro-config@0.88.2(@babel/core@7.29.21))(@types/react@19.3.4)(react@19.3.0))(react@19.3.0))(react-native@0.88.2(@babel/core@7.29.21)(@react-native/metro-config@0.88.2(@babel/core@7.29.21))(@types/react@19.3.4)(react@19.3.0))(react@19.3.0)(typescript@5.9.3)
+      expo-clipboard:
+        specifier: ~58.0.0
+        version: 58.0.4(expo@58.1.5)(react-native@0.88.2(@babel/core@7.29.21)(@react-native/metro-config@0.88.2(@babel/core@7.29.21))(@types/react@19.3.4)(react@19.3.0))(react@19.3.0)
       expo-constants:
         specifier: ~58.0.16
         version: 58.0.16(expo@58.1.5)(react-native@0.88.2(@babel/core@7.29.21)(@react-native/metro-config@0.88.2(@babel/core@7.29.21))(@types/react@19.3.4)(react@19.3.0))(typescript@5.9.3)
@@ -159,18 +190,12 @@ importers:
 
   apps/web:
     dependencies:
-      '@fontsource-variable/figtree':
-        specifier: ^5.3.1
-        version: 5.3.1
-      '@fontsource/bagel-fat-one':
-        specifier: ^5.3.1
-        version: 5.3.1
       '@pehla/shared':
         specifier: workspace:*
         version: link:../../packages/shared
-      '@simplewebauthn/browser':
-        specifier: ^14.2.0
-        version: 14.2.0
+      '@pehla/web-ui':
+        specifier: workspace:*
+        version: link:../../packages/web-ui
       next:
         specifier: 16.5.3
         version: 16.5.3(@types/node@22.20.8)(babel-plugin-react-compiler@1.0.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
@@ -196,6 +221,31 @@ importers:
 
   packages/shared:
     devDependencies:
+      typescript:
+        specifier: ~5.9.3
+        version: 5.9.3
+
+  packages/web-ui:
+    dependencies:
+      '@fontsource-variable/anek-latin':
+        specifier: ^5.3.1
+        version: 5.3.1
+      '@pehla/shared':
+        specifier: workspace:*
+        version: link:../shared
+      '@simplewebauthn/browser':
+        specifier: ^14.2.0
+        version: 14.2.0
+      next:
+        specifier: 16.5.3
+        version: 16.5.3(@types/node@22.20.8)(babel-plugin-react-compiler@1.0.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
+      react:
+        specifier: 19.3.0
+        version: 19.3.0
+    devDependencies:
+      '@types/react':
+        specifier: ^19.3.4
+        version: 19.3.4
       typescript:
         specifier: ~5.9.3
         version: 5.9.3
@@ -755,11 +805,8 @@ packages:
     cpu: [x64]
     os: [win32]
 
-  '@expo-google-fonts/bagel-fat-one@0.4.0':
-    resolution: {integrity: sha512-f7JwE9QxBqReG9CnHzNcpM7mDVT1NErKKvbp06FTUSyDOd28Mu6PwIIfAa7JDLFwuj0r4C1uk9ui4SS+Mzj1aQ==}
-
-  '@expo-google-fonts/figtree@0.4.1':
-    resolution: {integrity: sha512-6IQQddGeR3yZBSwiIjy2kd1gA+5s2esF8JAFw6M1qqU4RUlj4Zxkw9J+gixAtZFgd+QIS875EPHqeYlpaRcCRw==}
+  '@expo-google-fonts/anek-latin@0.4.2':
+    resolution: {integrity: sha512-y8/+TOD13/XwYIkqFK6mUUZFmdKPnSPYHXsy3OQsnyM2RN5IufVMCIBrE5oNLuL9zLdXFwfPm11F9LA5e5Kf1g==}
 
   '@expo/cli@58.1.27':
     resolution: {integrity: sha512-toeA/NxUA4BoWAHNY8+DshOSxmMNHEMpCUqA3c1TLYwmBqgeN5AKnCSzIRSRshqfAOQ+FrCgCFJ4R+Jq1WrmeA==}
@@ -995,11 +1042,8 @@ packages:
   '@fastify/rate-limit@11.3.1':
     resolution: {integrity: sha512-sn9/oDqwG910h3oHApKMCRSPEP7Md4AUpsR5oAUNR/RNjAUyLPMb6qwYu7CAEP8OxEPfz/3937M3glw0jwbY3g==}
 
-  '@fontsource-variable/figtree@5.3.1':
-    resolution: {integrity: sha512-TIXA8zIYPrUg5Vk3dNvKxRcQdUxx8rXs4UWPg6/YCb1C5WhxQjsVc9KUMRAtyjiD1+Q7MZi13/34AbGTJWkiLw==}
-
-  '@fontsource/bagel-fat-one@5.3.1':
-    resolution: {integrity: sha512-J1G6hyF0Ei/pJc4dNCdnA9t8xoZ9BihQ8ObSJG8XhllC0NFxTSOEu8NfNKBDAAmyQMD3QhUayzGmH1aGRLw6Qg==}
+  '@fontsource-variable/anek-latin@5.3.1':
+    resolution: {integrity: sha512-lDmFd9E4p4hd9d7gB/2MTGTHrXElLiT/uJQ/tVaBCGjA7A95l00i3DusqIStikvd+f7+J3cvwIMEwa1JXT51Yw==}
 
   '@hexagon/base64@1.1.28':
     resolution: {integrity: sha512-lhqDEAvWixy3bZ+UOYbPwUbBkwBq5C1LAJ/xPC8Oi+lL54oyakv/npbA0aU2hgCsx/1NUd4IBvV03+aUBWxerw==}
@@ -2327,6 +2371,13 @@ packages:
 
   expo-asset@58.0.21:
     resolution: {integrity: sha512-qaJmuTtswggXdBQfiUdpxrVGM7l+tH8iEDHwVDMuxyCF/kAau8sUGVuWrDKYNW4yAx7Z8ncgsT8s27pXjRH5GA==}
+    peerDependencies:
+      expo: '*'
+      react: '*'
+      react-native: '*'
+
+  expo-clipboard@58.0.4:
+    resolution: {integrity: sha512-b2eEJMwdWXLTrmrkg/otsmL2OV6s9D90tytSNBsY87UswrWf6JwxcB2OaWegyUWD9XnvtBVNeVK7lej0zZh+5A==}
     peerDependencies:
       expo: '*'
       react: '*'
@@ -4565,9 +4616,7 @@ snapshots:
   '@esbuild/win32-x64@0.28.2':
     optional: true
 
-  '@expo-google-fonts/bagel-fat-one@0.4.0': {}
-
-  '@expo-google-fonts/figtree@0.4.1': {}
+  '@expo-google-fonts/anek-latin@0.4.2': {}
 
   '@expo/cli@58.1.27(@expo/dom-webview@58.0.2)(@expo/metro-runtime@58.0.19)(expo-constants@58.0.16)(expo-font@58.0.12(expo@58.1.5)(react-native@0.88.2(@babel/core@7.29.21)(@react-native/metro-config@0.88.2(@babel/core@7.29.21))(@types/react@19.3.4)(react@19.3.0))(react@19.3.0))(expo-router@58.1.2)(expo@58.1.5)(react-dom@19.3.0(react@19.3.0))(react-native@0.88.2(@babel/core@7.29.21)(@react-native/metro-config@0.88.2(@babel/core@7.29.21))(@types/react@19.3.4)(react@19.3.0))(react@19.3.0)(typescript@5.9.3)':
     dependencies:
@@ -4999,9 +5048,7 @@ snapshots:
       ip-address: 10.7.8
       toad-cache: 3.7.4
 
-  '@fontsource-variable/figtree@5.3.1': {}
-
-  '@fontsource/bagel-fat-one@5.3.1': {}
+  '@fontsource-variable/anek-latin@5.3.1': {}
 
   '@hexagon/base64@1.1.28': {}
 
@@ -6307,6 +6354,12 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
       - typescript
+
+  expo-clipboard@58.0.4(expo@58.1.5)(react-native@0.88.2(@babel/core@7.29.21)(@react-native/metro-config@0.88.2(@babel/core@7.29.21))(@types/react@19.3.4)(react@19.3.0))(react@19.3.0):
+    dependencies:
+      expo: 58.1.5(@babel/core@7.29.21)(@expo/dom-webview@58.0.2)(@expo/metro-runtime@58.0.19)(expo-router@58.1.2)(react-dom@19.3.0(react@19.3.0))(react-native-web@0.21.4(react-dom@19.3.0(react@19.3.0))(react@19.3.0))(react-native-worklets@0.13.3(@babel/core@7.29.21)(@react-native/metro-config@0.88.2(@babel/core@7.29.21))(react-native@0.88.2(@babel/core@7.29.21)(@react-native/metro-config@0.88.2(@babel/core@7.29.21))(@types/react@19.3.4)(react@19.3.0))(react@19.3.0))(react-native@0.88.2(@babel/core@7.29.21)(@react-native/metro-config@0.88.2(@babel/core@7.29.21))(@types/react@19.3.4)(react@19.3.0))(react@19.3.0)(typescript@5.9.3)
+      react: 19.3.0
+      react-native: 0.88.2(@babel/core@7.29.21)(@react-native/metro-config@0.88.2(@babel/core@7.29.21))(@types/react@19.3.4)(react@19.3.0)
 
   expo-constants@58.0.16(expo@58.1.5)(react-native@0.88.2(@babel/core@7.29.21)(@react-native/metro-config@0.88.2(@babel/core@7.29.21))(@types/react@19.3.4)(react@19.3.0))(typescript@5.9.3):
     dependencies:

@@ -1,10 +1,10 @@
 "use client";
 import { PUSH_TOPICS, type PushSettings } from "@pehla/shared";
 import { useEffect, useState } from "react";
-import { api } from "@/lib/api";
+import { api } from "@pehla/web-ui/api";
 import { disablePush, enablePush, pushState, type PushState } from "@/lib/push";
-import { Switch } from "./ui";
-import { useUser } from "./user";
+import { Switch } from "@pehla/web-ui/form";
+import { useUser } from "@pehla/web-ui/user";
 /** `compact` is the one-button version shown right after someone asks for a drop reminder. */
 export function PushCard({ compact }: { compact?: boolean }) {
   const { user } = useUser(), [state, setState] = useState<PushState>("loading"), [s, setS] = useState<PushSettings>(), [msg, setMsg] = useState(""), [busy, setBusy] = useState(false);

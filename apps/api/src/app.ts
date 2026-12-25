@@ -28,7 +28,7 @@ export async function buildApp() {
   redis?.on("error", (e) => app.log.error(e, "redis"));
   app.addHook("onClose", async () => { redis?.disconnect(); });
   await app.register(helmet, { contentSecurityPolicy: false });
-  await app.register(cors, { origin: config.WEB_ORIGIN, credentials: true });
+  await app.register(cors, { origin: [config.WEB_ORIGIN, config.ADMIN_ORIGIN], credentials: true });
   await app.register(cookie);
   // A whole campus can share one address, so the per-address limit only stops floods. Fair use is limited per person on each route.
   await app.register(rateLimit, { max: 3000, timeWindow: "1 minute", redis, skipOnError: true,

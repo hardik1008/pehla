@@ -29,7 +29,10 @@ export async function connectRoutes(app: FastifyInstance) {
     const page = await safeFetch(b.website_url).catch(() => null);
     return { method: detect(b.website_url, page), opened: !!page };
   });
-  app.get("/v1/studio/connect", async (req) => ({ connection: await getConnection((await myBrand((await requireUser(req)).id)).id) }));
+  app.get("/v1/studio/connect", async (req) => {
+    const [b] = await q(pool, "select id from brands where owner_id = $1", [(await requireUser(req)).id]);
+    return { connection: b ? await getConnection(b.id) : null };
+  });
   app.post("/v1/studio/connect", async (req) => {
     const b = await myBrand((await requireConfirmed(req)).user.id), s = Setup.parse(req.body);
     if (s.method === "network") throw bad("method", "Affiliate networks are for partner stores. Contact the Pehla team.");

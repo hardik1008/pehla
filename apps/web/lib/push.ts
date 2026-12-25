@@ -1,4 +1,4 @@
-import { api } from "./api";
+import { api } from "@pehla/web-ui/api";
 export type PushState = "loading" | "off" | "on" | "blocked" | "needs_install" | "unsupported";
 const bytes = (s: string) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
 const supported = () => "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;

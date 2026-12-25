@@ -5,7 +5,8 @@ import { pool, q } from "./db";
 import { claimDrop } from "./drops";
 import { deliverInApp } from "./events";
 import { migrate } from "./migrate";
-import { confirmDue, createClick, fundBrand, recordOrder } from "./rewards";
+import { confirmDue, createClick, fundBrand, recordOrder, requestPayout } from "./rewards";
+import { decideMissing, escalateMissing, reportMissing } from "./missing";
 import { savePhoto } from "./routes/connect";
 import { refreshScores } from "./worker";
 if (isProd) throw new Error("The seed is sample data. It doesn't run in production.");
@@ -28,7 +29,7 @@ const mk = async (email: string, name: string, member: boolean, role = "user") =
   (await q(pool, "insert into users (email, name, is_member, role, ref_code) values ($1,$2,$3,$4,$5) returning id", [email, name, member, role, token(6)]))[0].id as string;
 const admin = await mk("admin@campus.example", "Admin", true, "admin");
 const buyers: { id: string; isMember: boolean }[] = [];
-for (let i = 0; i < 12; i++) buyers.push({ id: await mk(i ? `buyer${i}@mail.example` : "student@campus.example", i ? `Buyer ${i}` : "Student", i === 0), isMember: i === 0 });
+for (let i = 0; i < 260; i++) buyers.push({ id: await mk(i ? `buyer${i}@mail.example` : "student@campus.example", i ? `Buyer ${i}` : "Student", i === 0), isMember: i === 0 });
 
 let n = 0;
 for (const [name, category, tagline, story, palette, pub, mem, shr, title, price] of B) {
@@ -36,28 +37,29 @@ for (const [name, category, tagline, story, palette, pub, mem, shr, title, price
   const owner = await mk(n ? `founder${n}@campus.example` : "founder@campus.example", `${name} founder`, true);
   const [b] = await q(pool, `insert into brands (owner_id, slug, name, tagline, story, category, palette, website_url, status) values ($1,$2,$3,$4,$5,$6,$7,$8,'approved') returning id`,
     [owner, slug, name, tagline, story, category, palette, `${config.WEB_ORIGIN}/demo-store?shop=${slug}`]);
-  await q(pool, "insert into connections (brand_id, method, status, certified_at) values ($1,'api','live', now())", [b.id]);
+  await q(pool, "insert into connections (brand_id, method, status, certified_at, checks) values ($1,'api','live', now(), $2)", [b.id, JSON.stringify({ link: { ok: true, note: "Found our tracking code on your page." }, order: { ok: true }, repeat: { ok: true }, return: { ok: true } })]);
   await savePhoto(b.id, await readFile(new URL(`../seed-photos/${slug}.jpg`, import.meta.url)));
-  await fundBrand(b.id, 40_000_00, `SAMPLE-${slug}`, admin);
+  await fundBrand(b.id, 3_00_000_00, `SAMPLE-${slug}`, admin);
   const [o] = await q(pool, `insert into offers (brand_id, title, details, landing_url, public_bps, member_bps, sharer_bps, platform_bps, order_cap_paise, hold_days, budget_paise, status)
     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'live') returning id`, [b.id, title, "Works on new orders placed in the same browser within 30 days of your click. Delivery charges don't earn cashback.",
-    `${config.WEB_ORIGIN}/demo-store?shop=${slug}&price=${price}`, pub * 100, mem * 100, shr * 100, config.platformBps, 5_000_00, n % 2 ? 7 : 14, 25_000_00]);
-  for (let i = 0; i < 60 - n * 5; i++) {
-    const buyer = buyers[(i * 5 + n) % 12]!;
+    `${config.WEB_ORIGIN}/demo-store?shop=${slug}&price=${price}`, pub * 100, mem * 100, shr * 100, config.platformBps, 5_000_00, n % 2 ? 7 : 14, 2_50_000_00]);
+  for (let i = 0; i < 480 - n * 45; i++) {
+    const buyer = buyers[i % 90 === 0 && n < 5 ? 0 : 1 + ((i * 17 + n * 5 + Math.floor(i / 9)) % 259)]!;
     const click = new URL((await createClick(o.id, buyer)).url).searchParams.get("pehla_click")!;
-    const ago = (i * 7 + n * 3) % 29;
-    await pool.query("update clicks set created_at = now() - make_interval(days => $2, hours => $3) where id = $1", [click, ago, i % 9]);
-    if (i % 4 === 0) {
+    // More visits lately than months ago, the way a growing shop looks.
+    const ago = Math.floor(150 * (1 - Math.sqrt(((i * 0.618034 + n * 0.13) % 1 + 1) % 1)));
+    if (i % 5 === 0) {
       const v = await recordOrder(b.id, { clickId: click, orderId: `S-${1000 + i}`, amountPaise: price * 100 * (1 + (i % 3 === 0 ? 1 : 0)) });
       await pool.query("update conversions set created_at = now() - make_interval(days => $2), confirm_at = now() - make_interval(days => $2) + make_interval(days => $3) where id = $1", [v.id, ago, n % 2 ? 7 : 14]);
     }
+    await pool.query("update clicks set created_at = now() - make_interval(days => $2, hours => $3) where id = $1", [click, ago, i % 9]);
   }
   n++;
 }
 const drop = async (slug: string, bps: number, slots: number, startsIn: number, hours: number) => (await q(pool, `insert into drops (offer_id, user_bps, slots, starts_at, ends_at, status)
   select o.id, $2, $3, now() + make_interval(mins => $4), now() + make_interval(mins => $4, hours => $5), 'approved' from offers o join brands b on b.id = o.brand_id where b.slug = $1 returning id`, [slug, bps, slots, startsIn, hours]))[0].id as string;
 const live = await drop("baithak", 5000, 20, 0, 48);
-for (const b of buyers.slice(1, 9)) await claimDrop(live, b);
+for (const b of buyers.slice(40, 48)) await claimDrop(live, b);
 await drop("tapri-labs", 4500, 50, 26 * 60, 3);
 // Customer numbers follow the made-up order dates, and a few people say what they thought.
 await pool.query("alter table customers drop constraint customers_number_check");
@@ -80,7 +82,17 @@ for (const [slug, list] of Object.entries(SAID)) {
 }
 await pool.query("update reviews set reply = 'Next batch comes in a bigger tube. Thank you for telling us.' where body like 'Works well but%'");
 await pool.query("update brands set show_traction = true where slug in ('tapri-labs','humm-audio')");
+// Something for the team to do in the admin app.
+const maker = await mk("founder8@campus.example", "Nukkad Press founder", true);
+await q(pool, "insert into brands (owner_id, slug, name, tagline, story, category, palette, website_url, status) values ($1,'nukkad-press','Nukkad Press','Pocket zines from street-corner writers','','learning',5,$2,'review')", [maker, `${config.WEB_ORIGIN}/demo-store?shop=nukkad-press`]);
+const [visits] = [await q(pool, `select distinct on (k.brand_id) k.id, k.user_id from clicks k join brands b on b.id = k.brand_id where b.slug in ('second-row','tapri-labs') and k.user_id <> $1 and k.created_at > now() - interval '20 days' and not exists (select 1 from conversions v where v.click_id = k.id) order by k.brand_id, k.created_at desc`, [buyers[0]!.id])];
+for (const [i, k] of visits.entries()) {
+  const m = await reportMissing(k.user_id, { clickId: k.id, orderRef: `TL-20${i + 41}`, amountPaise: 1_080_00 });
+  if (i) { await decideMissing(m.id, false, "We can’t find this order number.", { ownerOf: (await q(pool, "select brand_id b from missing_orders where id = $1", [m.id]))[0].b }); await escalateMissing(k.user_id, m.id); }
+}
 while (await confirmDue()) { /* release everything past its return window */ }
+const [rich] = await q(pool, "select owner_id id from accounts where kind = 'user_available' and owner_id <> $1 and balance_paise >= 30000 order by balance_paise desc limit 1", [buyers[0]!.id]);
+if (rich) await requestPayout(rich.id, "sample-payout", 25_000, "buyer@bank");
 await refreshScores();
 while (await deliverInApp());
 await pool.query("update deliveries set status = 'done'"); // sample people have no inbox

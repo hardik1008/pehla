@@ -277,3 +277,25 @@ test("deleting an account removes the person and keeps the books", async () => {
 test("sorting pages through every offer without repeats", async () => {
   for (const sort of ["popular", "new", "rate"]) { const r = (await app.inject(`/v1/offers?sort=${sort}`)).json(); expect(new Set(r.items.map((i: any) => i.id)).size).toBe(r.items.length); expect(r.items.length).toBeGreaterThan(3); if (sort === "rate") expect(r.items.map((i: any) => i.publicBps)).toEqual(r.items.map((i: any) => i.publicBps).sort((a: number, b: number) => b - a)); }
 });
+
+// ---------- The team's app ----------
+test("admin actions only work from the admin site, and money needs a fresh check", async () => {
+  const c = (await app.inject({ method: "POST", url: "/v1/auth/code", payload: { email: "admin@campus.example" }, remoteAddress: "10.9.9.9" })).json(), r = await app.inject({ method: "POST", url: "/v1/auth/verify", payload: { challengeId: c.challengeId, code: c.devCode }, remoteAddress: "10.9.9.9" });
+  const cookie = `sid=${r.cookies.find((x) => x.name === "sid")!.value}`, send = (origin: string, url = `/v1/admin/brands/${brandId}/status`, payload: object = { status: "approved" }) => app.inject({ method: "POST", url, payload, headers: { cookie, origin } });
+  expect((await send("http://localhost:3000")).json().code).toBe("bad_origin"); expect((await send("https://evil.example")).json().code).toBe("bad_origin"); expect((await send("http://localhost:3001")).statusCode).toBe(200);
+  await pool.query("update sessions set confirmed_at = 'epoch' where user_id = $1", [admin.user.id]);
+  const fund = [`/v1/admin/brands/${brandId}/funds`, { amountPaise: 100, reference: "UTR-FRESH" }] as const;
+  expect((await send("http://localhost:3001", ...fund)).json().code).toBe("confirm_identity"); await pool.query("update sessions set confirmed_at = now() where user_id = $1", [admin.user.id]); expect((await send("http://localhost:3001", ...fund)).statusCode).toBe(200);
+});
+test("only admins reach the team's pages", async () => {
+  const me = await login(); for (const url of ["queue", "business", "people?q=abc", "reviews", "activity", `brands/${brandId}/connect`]) { expect((await me.call("GET", `/v1/admin/${url}`)).statusCode, url).toBe(403); expect((await app.inject(`/v1/admin/${url}`)).statusCode, url).toBe(401); expect((await admin.call("GET", `/v1/admin/${url}`)).statusCode, url).toBe(200); }
+});
+test("blocking someone ends their sessions, stops sign-in and is written down", async () => {
+  const me = await login(), mail = me.user.email, find = async (s: string) => (await admin.call("GET", `/v1/admin/people?q=${encodeURIComponent(s)}`)).json().people;
+  expect((await find(mail.slice(0, 6).toUpperCase())).map((p: any) => p.id)).toContain(me.user.id); expect(await find("%%%")).toEqual([]);
+  const block = (id: string, b: object) => admin.call("POST", `/v1/admin/people/${id}/block`, b);
+  expect((await block(me.user.id, { on: true })).statusCode).toBe(400); expect((await block(admin.user.id, { on: true, reason: "testing" })).statusCode).toBe(409); expect((await block(me.user.id, { on: true, reason: "Fake orders" })).statusCode).toBe(200);
+  expect((await me.call("GET", "/v1/wallet")).statusCode).toBe(401); expect((await login(mail)).user).toBeUndefined();
+  await block(me.user.id, { on: false }); expect((await login(mail)).user.id).toBe(me.user.id);
+  expect((await admin.call("GET", "/v1/admin/activity")).json().entries.filter((e: any) => e.what === mail).map((e: any) => e.action)).toEqual(["people.unblocked", "people.blocked"]);
+});

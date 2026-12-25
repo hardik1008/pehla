@@ -2,22 +2,23 @@
 import type { CodeSent, User } from "@pehla/shared";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import { CodeInput, Matchbox } from "@/components/ui";
-import { useUser } from "@/components/user";
-import { api } from "@/lib/api";
-import { passkeySignIn, passkeysWork } from "@/lib/passkey";
+import { CodeInput } from "@pehla/web-ui/form";
+import { useUser } from "@pehla/web-ui/user";
+import { api } from "@pehla/web-ui/api";
+import { passkeySignIn, passkeysWork } from "@pehla/web-ui/passkey";
 /** Only same-site paths, so a crafted link can't send people elsewhere after sign-in. */
 function nextPath() {
   const raw = new URLSearchParams(location.search).get("next") ?? "/";
   try { const u = new URL(raw, location.origin); return u.origin === location.origin ? u.pathname + u.search : "/"; } catch { return "/"; }
 }
 export default function Login() {
-  const { setUser, phoneLogin } = useUser(), router = useRouter();
+  const { user, setUser, phoneLogin } = useUser(), router = useRouter();
   const [by, setBy] = useState<"phone" | "email">("phone"), [who, setWho] = useState({ phone: "", email: "" }), [agree, setAgree] = useState(false), [code, setCode] = useState(""), [sent, setSent] = useState<CodeSent>(), [keys, setKeys] = useState(false), [busy, setBusy] = useState(false), [error, setError] = useState("");
   useEffect(() => setKeys(passkeysWork()), []);
   const way = phoneLogin ? by : "email", phone = way === "phone";
   const run = async (f: () => Promise<unknown>) => { setBusy(true); setError(""); try { await f(); } catch (x) { setError((x as Error).message); } finally { setBusy(false); } };
-  const enter = (u: User) => { setUser(u); router.replace(nextPath()); };
+  const enter = (u: User) => setUser(u);
+  useEffect(() => { if (user) router.replace(nextPath()); }, [user, router]);
   const submit = (e: React.FormEvent) => { e.preventDefault(); run(async () => {
     if (!sent) { setCode(""); setSent(await api.requestCode(phone ? { phone: who.phone } : { email: who.email })); }
     else enter((await api.verifyCode(sent.challengeId, code, phone && agree)).user);
@@ -34,5 +35,5 @@ export default function Login() {
     <button className="btn big" disabled={busy}>{busy ? "One moment…" : sent ? "Sign in" : phone ? "Send code on WhatsApp" : "Email me a code"}</button>
     {sent ? <button type="button" className="link" onClick={() => { setSent(undefined); setError(""); }}>Change it or get a new code</button>
       : keys && <button type="button" className="btn big ghost" disabled={busy} onClick={() => run(async () => enter(await passkeySignIn()))}>Use a passkey</button>}
-  </form><Matchbox category="events" index={0} name="Pehla" /></section>;
+  </form><img className="photo" src="/hero-phone.webp" alt="" /></section>;
 }

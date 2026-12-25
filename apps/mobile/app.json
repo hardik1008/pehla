@@ -15,7 +15,7 @@
       "package": "com.example.pehla",
       "adaptiveIcon": {
         "foregroundImage": "./assets/icon.png",
-        "backgroundColor": "#e5391f"
+        "backgroundColor": "#d92f1c"
       }
     },
     "web": {
@@ -30,7 +30,7 @@
       [
         "expo-splash-screen",
         {
-          "backgroundColor": "#ffc21a",
+          "backgroundColor": "#d92f1c",
           "image": "./assets/icon.png",
           "imageWidth": 160
         }
@@ -39,7 +39,7 @@
         "expo-notifications",
         {
           "icon": "./assets/notification.png",
-          "color": "#e5391f",
+          "color": "#d92f1c",
           "defaultChannel": "default"
         }
       ]

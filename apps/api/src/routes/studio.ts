@@ -36,8 +36,8 @@ export async function studioRoutes(app: FastifyInstance) {
   app.get("/v1/studio", async (req): Promise<Studio> => {
     const u = await requireUser(req);
     const [b] = await q(pool, "select * from brands where owner_id = $1", [u.id]);
-    if (!b) return { brand: null, offers: [], daily: [], drops: [] };
-    const [fundsPaise, offers, daily, drops] = await Promise.all([
+    if (!b) return { brand: null, offers: [], daily: [], drops: [], missing: 0 };
+    const [fundsPaise, offers, daily, drops, [m]] = await Promise.all([
       balance(pool, "brand_funds", b.id),
       q(pool, `select o.id, o.title, o.details, o.public_bps "publicBps", o.member_bps "memberBps", o.sharer_bps "sharerBps", o.order_cap_paise "orderCapPaise", o.hold_days "holdDays", o.ends_at "endsAt", o.coupon,
           o.status, o.landing_url "landingUrl", o.budget_paise "budgetPaise", o.spent_paise "spentPaise",
@@ -52,8 +52,9 @@ export async function studioRoutes(app: FastifyInstance) {
         order by 1`, [b.id]),
       q<StudioDrop>(pool, `select d.id, o.title "offerTitle", d.user_bps bps, d.slots, d.taken, d.starts_at "startsAt", d.ends_at "endsAt", d.status, (select count(*) from claims c where c.drop_id = d.id and c.status = 'ordered') orders,
         (select count(*) from drop_reminders r where r.drop_id = d.id) reminders from drops d join offers o on o.id = d.offer_id where o.brand_id = $1 order by d.starts_at desc limit 20`, [b.id]),
+      q(pool, "select count(*) n from missing_orders where brand_id = $1 and status = 'open'", [b.id]),
     ]);
-    return { brand: { id: b.id, slug: b.slug, name: b.name, tagline: b.tagline, story: b.story, category: b.category, palette: b.palette, websiteUrl: b.website_url, status: b.status, fundsPaise, photo: b.photos[0] ?? null, photos: b.photos, customers: b.customers, rating: b.rating_count ? Math.round((b.rating_sum / b.rating_count) * 10) / 10 : null, ratings: b.rating_count, partner: false, traction: b.show_traction }, offers, daily, drops };
+    return { brand: { id: b.id, slug: b.slug, name: b.name, tagline: b.tagline, story: b.story, category: b.category, palette: b.palette, websiteUrl: b.website_url, status: b.status, fundsPaise, photo: b.photos[0] ?? null, photos: b.photos, customers: b.customers, rating: b.rating_count ? Math.round((b.rating_sum / b.rating_count) * 10) / 10 : null, ratings: b.rating_count, partner: false, traction: b.show_traction }, offers, daily, drops, missing: m.n };
   });
   app.post("/v1/studio/brand", async (req) => {
     const u = await requireUser(req), b = NewBrand.parse(req.body);

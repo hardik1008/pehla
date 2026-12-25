@@ -3,8 +3,8 @@ import type { Notifications } from "@pehla/shared";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { PushCard } from "@/components/push";
-import { useRequireUser } from "@/components/user";
-import { api } from "@/lib/api";
+import { useRequireUser } from "@pehla/web-ui/user";
+import { api } from "@pehla/web-ui/api";
 export default function Updates() {
   const user = useRequireUser(), [n, setN] = useState<Notifications>(), [error, setError] = useState("");
   useEffect(() => {

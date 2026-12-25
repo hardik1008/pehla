@@ -6,7 +6,7 @@ const Env = z.object({
   DATABASE_URL: z.string().default("postgres://postgres@localhost:5432/pehla"),
   APP_KEY: z.string().optional(),
   WEB_ORIGIN: z.string().default("http://localhost:3000"),
-  PUBLIC_API_URL: z.string().url().optional(), SUPPORT_EMAIL: z.string().default("hello@example.com"),
+  ADMIN_ORIGIN: z.string().default("http://localhost:3001"),
   MEMBER_DOMAINS: list, ADMIN_EMAILS: list,
   SMTP_URL: z.string().optional(), MAIL_FROM: z.string().default("Pehla <hello@example.com>"),
   TRUST_PROXY_HOPS: z.coerce.number().default(1),
@@ -21,6 +21,9 @@ const Env = z.object({
 const env = Env.parse(process.env);
 export const isProd = env.NODE_ENV === "production";
 if (isProd && (!env.APP_KEY || !env.SMTP_URL)) throw new Error("APP_KEY and SMTP_URL are required in production");
+// Passkeys belong to the main site's name, so the admin site has to be that name or one under it.
+const host = (s: string) => new URL(s).hostname;
+if (host(env.ADMIN_ORIGIN) !== host(env.WEB_ORIGIN) && !host(env.ADMIN_ORIGIN).endsWith(`.${host(env.WEB_ORIGIN)}`)) throw new Error("ADMIN_ORIGIN must be a subdomain of WEB_ORIGIN, such as https://admin.example.com");
 if (env.WHATSAPP_TOKEN && !(env.WHATSAPP_PHONE_ID && env.WHATSAPP_APP_SECRET && env.WHATSAPP_VERIFY_TOKEN)) throw new Error("WhatsApp needs WHATSAPP_PHONE_ID, WHATSAPP_APP_SECRET and WHATSAPP_VERIFY_TOKEN too");
 const key = Buffer.from(env.APP_KEY || Buffer.alloc(32, "dev-only-key").toString("base64"), "base64");
 if (key.length !== 32) throw new Error("APP_KEY must be 32 bytes, base64 encoded");

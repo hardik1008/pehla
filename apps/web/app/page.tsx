@@ -1,34 +1,29 @@
 import { CATEGORIES } from "@pehla/shared";
 import Link from "next/link";
 import { Drops } from "@/components/drops";
-import { Matchbox } from "@/components/ui";
+import { Matchbox, Trail } from "@/components/ui";
 import { serverApi } from "@/lib/server";
 import { Feed } from "./feed";
-type Props = { searchParams: Promise<{ q?: string; category?: string }> };
+import { Sort } from "./sort";
+type Props = { searchParams: Promise<{ q?: string; category?: string; sort?: string }> };
 export default async function Home({ searchParams }: Props) {
-  const s = await searchParams, q = typeof s.q === "string" ? s.q.slice(0, 60) : "";
-  const category = CATEGORIES.find((c) => c.id === s.category);
-  const [page, drops] = await Promise.all([serverApi.offers({ q, category: category?.id }), serverApi.drops()]);
+  const s = await searchParams, q = typeof s.q === "string" ? s.q.slice(0, 60) : "", category = CATEGORIES.find((c) => c.id === s.category), sort = s.sort === "new" || s.sort === "rate" ? s.sort : "popular";
+  const [page, drops] = await Promise.all([serverApi.offers({ q, category: category?.id, sort }), serverApi.drops()]);
+  const at = (id?: string) => { const p = new URLSearchParams({ ...(id && { category: id }), ...(sort !== "popular" && { sort }) }).toString(); return p ? `/?${p}` : "/"; };
   return <>
-    <section className="band hero"><div>
+    <section className="hero"><picture><source media="(max-width:820px)" srcSet="/hero-phone.webp" /><img src="/hero.webp" srcSet="/hero-1440.webp 1440w, /hero.webp 2600w" sizes="100vw" width={2600} height={1092} alt="Products from startups on Pehla: canned chai, sunscreen, tees, headphones, a potted herb and a notebook" fetchPriority="high" /></picture>
       <h1>Be their first customer</h1>
-      <p>Shop from startups built on campus. They pay you back in real cash, straight to your UPI.</p>
-      <form action="/" role="search"><label className="sr" htmlFor="q">Search startups</label>
-        <input id="q" name="q" type="search" defaultValue={q} placeholder="Search chai, tees, notes…" /><button className="btn">Search</button></form>
-    </div><div className="pile">
-      <Matchbox category="tech" index={1} name="Humm Audio" /><Matchbox category="food" index={0} name="Tapri Labs" /><Matchbox category="fashion" index={3} name="Second Row" />
-    </div></section>
+      <div><p>Shop from startups built on campus. They pay you back in real cash, straight to your UPI.</p>
+        <form action="/" role="search"><label className="sr" htmlFor="q">Search startups</label><input id="q" name="q" type="search" defaultValue={q} placeholder="Search chai, tees, notes…" /><button className="btn">Search</button></form></div></section>
+    <section className="band" aria-labelledby="feed"><h2 id="feed" className={q ? "" : "sr"} style={q ? { marginBottom: 16 } : undefined}>{q ? `Results for “${q}”` : category ? category.name : "Startups selling now"}</h2>
+      <div className="bar"><nav className="chips" aria-label="Categories"><Link href={at()} scroll={false} aria-current={!category ? "page" : undefined}>Everything</Link>
+        {CATEGORIES.map((c) => <Link key={c.id} href={at(c.id)} scroll={false} aria-current={c.id === category?.id ? "page" : undefined}>{c.name}</Link>)}</nav><Sort value={sort} /></div>
+      <Feed key={`${q}|${category?.id}|${sort}`} first={page} q={q} category={category?.id} sort={sort} /></section>
     {!q && !category && <Drops first={drops} />}
-    <section className="band" aria-labelledby="feed">
-      <nav className="chips" aria-label="Categories"><Link href="/" aria-current={!category ? "page" : undefined}>All</Link>
-        {CATEGORIES.map((c) => <Link key={c.id} href={`/?category=${c.id}`} scroll={false} aria-current={c.id === category?.id ? "page" : undefined}>{c.name}</Link>)}</nav>
-      <h2 id="feed">{q ? `Results for “${q}”` : category ? category.name : "Selling right now"}</h2>
-      <Feed key={`${q}|${category?.id}`} first={page} q={q} category={category?.id} />
-    </section>
-    <section className="band how"><h2>How you get paid</h2><ol>
-      <li><h3>Shop from here</h3><p>Open a startup on Pehla and tap through to its store. That tap is how we know it was you.</p></li>
-      <li><h3>Wait out the return window</h3><p>Your cashback shows in your wallet when the store reports your order. It unlocks once returns close, usually in 7 to 14 days.</p></li>
-      <li><h3>Send it to your UPI</h3><p>Withdraw from ₹100. It’s money, not points or coupons.</p></li></ol></section>
-    <section className="band pitch"><div><h2>Built something people should buy?</h2><p>List it for free. You pay only when someone orders, and your offer hides itself when its budget runs out.</p></div><Link href="/studio" className="btn light">List your startup</Link></section>
-  </>;
+    <section className="band promise"><div><h2>Cashback you can check</h2><p>Every order shows where it is, from your visit to your UPI. If one doesn’t show up, tell us. The startup has 72 hours to answer, and if it doesn’t, we approve your cashback.</p><p><Link href="/help">How cashback works</Link></p></div>
+      <div className="slip" aria-label="Example order"><div className="split"><b>Example order</b><b className="good">₹108 back</b></div>
+        <Trail steps={[{ what: "You visited the store", when: "3 March, 6:40 pm", state: "done" }, { what: "The store reported your order", when: "3 March, 6:52 pm", state: "done" }, { what: "The return window closed", when: "17 March", state: "done" }, { what: "Ready to send to your UPI", when: "17 March", state: "done" }]} /></div></section>
+    <section className="band first"><div className="pile">{([["Humm Audio", "tech", 1, 31], ["Tapri Labs", "food", 0, 7], ["Second Row", "fashion", 3, 12]] as const).map(([name, cat, palette, n]) => <Matchbox key={name} brand={{ name, category: cat, palette }} number={n} />)}</div>
+      <div><h2>Your number is yours for good</h2><p>Buy from a startup and you get a numbered label: customer 7, or 70, or 7,000. When they’re everywhere, you’ll have proof you were there first.</p></div></section>
+    <section className="band pitch"><div><h2>Built something people should buy?</h2><p>Connect your Shopify, WooCommerce, Instagram or own store in a few minutes. You pay only when someone orders.</p></div><Link href="/studio" className="btn light">List your startup</Link></section></>;
 }

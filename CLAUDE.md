@@ -3,9 +3,12 @@
 - Balances change only through `post()` in `apps/api/src/ledger.ts`. Every journal has a unique `ref` and sums to zero.
 - New money flows need tests for: repeats, parallel calls, reversal, and `ledgerIsSound()`.
 - To tell someone about a change, call `emit()` inside the same transaction, after `post()`. Never send mail or push from a request.
-- Lock order is claim, drop, accounts, offers. Keep it, or concurrent orders will deadlock.
+- Lock order is claim, drop, missing order, accounts, offers. Keep it, or concurrent orders will deadlock.
 - Never edit an applied migration. Add the next numbered file.
 - Validate input with zod at the route. Throw `HttpError` with a message a shopper could act on.
 - Endpoints go in `packages/shared/src/client.ts` so web and mobile stay in step.
-- Interface copy is plain and in sentence case. Colours and artwork come from `label.ts` and `globals.css`.
-- Before finishing: `pnpm typecheck && pnpm test`, then `node e2e/smoke.mjs` for interface changes, and look at the screenshots.
+- New ways to connect a store are one adapter in `apps/api/src/connect/adapters.ts`, with tests for a bad signature, a repeat and a return.
+- Admin pages go in `apps/admin`. The shop must never serve or forward them.
+- Actions on money, people or credentials go through `useConfirm`, and team actions write to `audit_log`.
+- Interface copy is plain and in sentence case. Colours and artwork come from `label.ts` and `packages/web-ui/src/base.css`.
+- Before finishing: `pnpm typecheck && pnpm test`, then the `e2e` tests for what you changed, and look at the screenshots.

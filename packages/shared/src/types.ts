@@ -41,8 +41,11 @@ export type Security = { passkeys: { id: string; name: string; createdAt: string
 export type StudioDrop = { id: string; offerTitle: string; bps: number; slots: number; taken: number; orders: number; reminders: number; startsAt: string; endsAt: string; status: "review" | "approved" | "rejected" | "cancelled" };
 
 export type StudioOffer = Omit<Offer, "brand"> & { status: "review" | "live" | "paused" | "rejected"; landingUrl: string; budgetPaise: number; spentPaise: number; clicks: number; orders: number; salesPaise: number };
+export type StudioBrand = Brand & { status: "review" | "approved" | "suspended"; fundsPaise: number };
 export type Studio = {
-  brand: (Brand & { status: "review" | "approved" | "suspended"; fundsPaise: number }) | null;
+  brand: StudioBrand | null;
+  /** Reports waiting for this founder's answer. */
+  missing: number;
   offers: StudioOffer[];
   drops: StudioDrop[];
   daily: { day: string; clicks: number; orders: number; salesPaise: number }[];
@@ -56,3 +59,6 @@ export type AdminQueue = {
   revenuePaise: number;
   deadDeliveries: number;
 };
+export type AdminPerson = { id: string; email: string | null; phone: string | null; role: "user" | "admin"; isMember: boolean; createdAt: string; blockedAt: string | null; blockReason: string | null; availablePaise: number; pendingPaise: number; orders: number; returned: number; reports: number; brand: string | null };
+export type AdminReview = { id: string; brandName: string; brandSlug: string; rating: number; body: string; reply: string | null; hidden: boolean; createdAt: string };
+export type AuditEntry = { id: string; who: string | null; action: string; detail: Record<string, unknown> | null; at: string; what: string | null };

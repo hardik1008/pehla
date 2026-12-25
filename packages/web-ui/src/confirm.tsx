@@ -1,9 +1,9 @@
 "use client";
 import type { CodeSent } from "@pehla/shared";
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
-import { api } from "@/lib/api";
-import { passkeyConfirm, passkeysWork } from "@/lib/passkey";
-import { CodeInput } from "./ui";
+import { api } from "./api";
+import { passkeyConfirm, passkeysWork } from "./passkey";
+import { CodeInput } from "./form";
 type Guard = <T>(f: () => Promise<T>) => Promise<T>;
 const C = createContext<Guard>((f) => f());
 /** Runs a sensitive action. If the server wants proof it's really them, asks for it, then runs the action again. */
@@ -24,7 +24,7 @@ function Ask({ done }: { done: (ok: boolean) => void }) {
   const box = useRef<HTMLDialogElement>(null), [sent, setSent] = useState<CodeSent & { sentTo: string }>(), [code, setCode] = useState(""), [keys, setKeys] = useState(false), [error, setError] = useState(""), [busy, setBusy] = useState(false);
   useEffect(() => { box.current?.showModal(); api.security().then((s) => setKeys(s.passkeys.length > 0 && passkeysWork()), () => {}); }, []);
   const run = async (f: () => Promise<unknown>) => { setBusy(true); setError(""); try { await f(); } catch (e) { setError((e as Error).message); } finally { setBusy(false); } };
-  return <dialog ref={box} className="confirm" aria-labelledby="confirm-title" onCancel={(e) => { e.preventDefault(); done(false); }}>
+  return <dialog ref={box} aria-labelledby="confirm-title" onCancel={(e) => { e.preventDefault(); done(false); }}>
     <form onSubmit={(e) => { e.preventDefault(); run(async () => { if (!sent) return setSent(await api.confirmCode()); await api.confirm(sent.challengeId, code); done(true); }); }}>
       <h2 id="confirm-title">Confirm it’s you</h2><p>{sent ? `We sent a 6-digit code to your ${sent.sentTo.includes("@") ? "email, " : ""}${sent.sentTo}.` : "We check before money moves or your account changes. It lasts ten minutes."}</p>
       {keys && !sent && <button type="button" className="btn big" disabled={busy} onClick={() => run(async () => { await passkeyConfirm(); done(true); })}>Use your passkey</button>}

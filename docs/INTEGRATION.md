@@ -1,10 +1,22 @@
 # Connect a store to Pehla
 
-1. A shopper taps through from Pehla. Your landing link gets `?pehla_click=<id>`. Save it in a first-party cookie for 30 days, and copy it onto the order at checkout.
-2. When payment succeeds, your **server** calls `POST /v1/orders`.
-3. If the order is cancelled or returned inside the return window, call `POST /v1/orders/reverse`.
+Every store goes through the same engine (`apps/api/src/connect`). It sends shoppers out with a code, hears about their orders, and hides the store's offers whenever that stops working.
 
-Create a secret in the founder studio. Keep it on your server, never in a web page or app.
+| How they sell | Shoppers are sent with | Orders come back by |
+|---|---|---|
+| Shopify | `pehla_click` in the address | Webhooks for paid, cancelled and refunded orders |
+| WooCommerce | `pehla_click` in the address | The "Order updated" webhook |
+| Own website | `pehla_click` in the address | Signed calls from their server |
+| Instagram, WhatsApp | A six-letter code | The founder types the code and amount in the studio |
+| Bigger stores, through an affiliate network | The network's link, with our code as the sub ID | The network's postback |
+
+## Going live
+Nobody can send shoppers to a store until it passes a test in the studio. The checks are: the landing page opens and keeps our code, a test order arrives, the same order sent twice counts once, and a return arrives. Shopify and WooCommerce skip the "twice" check. Chat stores and networks need only the test order. Test orders never touch money.
+
+After that we open the landing page about every six hours. Three failures in a row hide the offers, tell the founder, and start checks every ten minutes until it recovers. We also notice silence: if a store's own history says at least ten orders should have come and none did, it is hidden too, until a new test passes.
+
+## Own website
+Save `pehla_click` in a first-party cookie for 30 days and copy it onto the order at checkout. When payment succeeds, call us from your **server**. Founders see this guide at `/connect-guide`.
 
 ```js
 import { createHmac } from "node:crypto";
@@ -20,7 +32,8 @@ async function tellPehla(path, data) {
   return res.json();
 }
 await tellPehla("/v1/orders", { clickId, orderId: "1042", amountPaise: 54000 }); // ₹540, without delivery
-await tellPehla("/v1/orders/reverse", { orderId: "1042" });
+await tellPehla("/v1/orders/refund", { orderId: "1042", refundId: "r1", amountPaise: 18000 }); // part of it
+await tellPehla("/v1/orders/reverse", { orderId: "1042" }); // all of it
 ```
 
 | Answer | Meaning | Do |
@@ -33,4 +46,8 @@ await tellPehla("/v1/orders/reverse", { orderId: "1042" });
 | 409 | Same order id with different details, or cashback already released | Don't retry |
 | 429, 5xx, timeout | Temporary | Retry with increasing waits. Retries are safe |
 
-Only whole orders can be reversed for now. For a partial return, contact the Pehla team.
+## Affiliate networks
+Partner stores are added in the admin app. The tracking link needs `{click}` where the sub ID goes, and can use `{url}` for the landing page. The app then shows a postback address with a password in it. Networks name their fields differently, so the four names are set per store. Cashback goes on hold like any other, and unlocks only while the partner's paid balance covers it.
+
+## Not yet tried with real services
+Signatures, repeats, returns and refunds are tested with messages we wrote ourselves. The field names we read from Shopify (`landing_site`, `note_attributes`, `subtotal_price`, `refund_line_items`) and WooCommerce (`_wc_order_attribution_session_entry`, `refunds`) have not been checked against a real store. Connect one real store of each kind before launch.

@@ -1,40 +1,45 @@
-import { inr, palette, pct, splitOrder, type Brand, type Offer } from "@pehla/shared";
+import { inr, pct, splitOrder, type BrandPage, type Offer } from "@pehla/shared";
 import { router, Stack, useLocalSearchParams } from "expo-router";
 import * as WebBrowser from "expo-web-browser";
 import { useCallback, useEffect, useState } from "react";
-import { ActivityIndicator, Pressable, ScrollView, Share, View } from "react-native";
+import { ActivityIndicator, Image, Pressable, ScrollView, Share, useWindowDimensions, View } from "react-native";
 import { api, WEB_URL } from "@/lib/api";
 import { Drops } from "@/lib/drops";
+import { Save } from "@/lib/saved";
 import { useSession } from "@/lib/session";
-import { Button, color, font, Matchbox, Problem, tap, Text } from "@/lib/ui";
+import { useVisit } from "@/lib/visit";
+import { Button, color, font, imageUrl, Link, Matchbox, Photo, Problem, Star, tap, Text } from "@/lib/ui";
 export default function BrandScreen() {
+  const { width } = useWindowDimensions(), pic = Math.min(width - 40, 520);
   const { slug, r } = useLocalSearchParams<{ slug: string; r?: string }>();
-  const [d, setD] = useState<{ brand: Brand; offers: Offer[] }>(), [error, setError] = useState("");
+  const [d, setD] = useState<BrandPage>(), [error, setError] = useState("");
   const load = useCallback(() => { setError(""); api.brand(slug).then(setD, (e) => setError(e.message)); }, [slug]);
   useEffect(load, [load]);
   if (!d) return <View style={{ padding: 20, gap: 16 }}>{error ? <><Problem>{error}</Problem><Button title="Try again" onPress={load} /></> : <ActivityIndicator color={color.red} />}</View>;
-  const { brand: b, offers } = d, p = palette(b.palette);
-  return <ScrollView style={{ backgroundColor: p.ground }} contentContainerStyle={{ flexGrow: 1 }}><Stack.Screen options={{ title: "", headerStyle: { backgroundColor: p.ground } }} />
-    <View style={{ alignItems: "center", paddingTop: 12, paddingBottom: 40, transform: [{ rotate: "-3deg" }] }}><Matchbox category={b.category} index={b.palette} name={b.name} width={220} /></View>
-    <View style={{ backgroundColor: "#fff", borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 20, gap: 10, flexGrow: 1, paddingBottom: 48 }}>
+  const { brand: b, offers, reviews } = d;
+  return <ScrollView contentContainerStyle={{ paddingBottom: 48 }}><Stack.Screen options={{ title: "" }} />
+    {b.photos.length > 1 ? <ScrollView horizontal showsHorizontalScrollIndicator={false} snapToInterval={pic + 10} decelerationRate="fast" contentContainerStyle={{ gap: 10, paddingHorizontal: 20 }}>{b.photos.map((id, i) => <Image key={id} accessibilityLabel={`${b.name}, photo ${i + 1} of ${b.photos.length}`} source={{ uri: imageUrl(id) }} style={{ width: pic, height: pic, borderRadius: 12, backgroundColor: color.wash }} />)}</ScrollView> : <View style={{ width: pic, alignSelf: "center" }}><Photo brand={b} large /></View>}
+    <View style={{ padding: 20, gap: 10 }}><View style={{ flexDirection: "row", gap: 12, alignItems: "center" }}><Text v="h1" style={{ flex: 1 }}>{b.name}</Text><Save slug={b.slug} name={b.name} /></View><Text v="soft" style={{ fontSize: 19, lineHeight: 26 }}>{b.tagline}</Text>
+      {(!!b.rating || b.customers > 0) && <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6 }}>{!!b.rating && <><Star /><Text v="semi" style={{ fontSize: 16, marginRight: 10 }}>{b.rating} from {b.ratings} buyers</Text></>}{b.customers > 0 && <Text v="soft">{b.customers} {b.customers === 1 ? "customer" : "customers"} from Pehla</Text>}</View>}
       <View style={{ borderRadius: 16, overflow: "hidden" }}><Drops slug={b.slug} sharedBy={r} /></View>
-      <Text v="h1">{b.name}</Text><Text v="soft" style={{ fontSize: 18, lineHeight: 25 }}>{b.tagline}</Text>
       {offers.length ? offers.map((o) => <OfferPanel key={o.id} o={o} sharedBy={r} />) : <Text>There’s no cashback here right now.</Text>}
-      {!!b.story && <><Text v="h2" style={{ marginTop: 20 }}>The story</Text><Text>{b.story}</Text></>}</View></ScrollView>;
+      {!!b.story && <><Text v="h2" style={{ marginTop: 20 }}>The story</Text><Text>{b.story}</Text></>}{b.traction && <Link title="See their verified numbers" onPress={() => WebBrowser.openBrowserAsync(`${WEB_URL}/b/${b.slug}/traction`)} />}
+      {reviews.length > 0 && <><Text v="h2" style={{ marginTop: 20 }}>From people who bought it</Text>{reviews.map((x) => <View key={x.id} style={{ gap: 4, paddingVertical: 14, borderBottomWidth: 1, borderColor: color.line }}><View accessible accessibilityLabel={`${x.rating} out of 5, customer ${x.number}`} style={{ flexDirection: "row", alignItems: "center", gap: 3 }}>{[1, 2, 3, 4, 5].map((n) => <Star key={n} on={n <= x.rating} />)}<Text v="soft" style={{ marginLeft: "auto" }}>Customer {x.number}</Text></View>{!!x.body && <Text>{x.body}</Text>}{!!x.reply && <Text v="soft" style={{ marginTop: 4 }}>{b.name}: {x.reply}</Text>}</View>)}</>}
+      {!b.partner && <View style={{ flexDirection: "row", alignItems: "center", gap: 20, backgroundColor: color.wash, borderRadius: 16, padding: 18, marginTop: 20 }}><Matchbox brand={b} number={b.customers + 1} width={128} /><View style={{ flex: 1, gap: 4 }}><Text v="semi">Customer {b.customers + 1} could be you.</Text><Text>Your first order gets you this numbered label, for good.</Text></View></View>}</View></ScrollView>;
 }
 function OfferPanel({ o, sharedBy }: { o: Offer; sharedBy?: string }) {
-  const { user } = useSession(), [spend, setSpend] = useState(1000), [busy, setBusy] = useState(false), [error, setError] = useState("");
+  const { user, who } = useSession(), visit = useVisit(), [spend, setSpend] = useState(1000), [busy, setBusy] = useState(false), [error, setError] = useState("");
   const bps = user?.isMember ? o.memberBps : o.publicBps, back = splitOrder(spend * 100, { userBps: bps, sharerBps: 0, platformBps: 0, orderCapPaise: o.orderCapPaise }).cashback;
   async function shop() {
-    if (!user) return router.push("/login");
+    if (!(await who())) return router.push("/login");
     setBusy(true); setError("");
-    try { await WebBrowser.openBrowserAsync((await api.click(o.id, sharedBy)).url); } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
+    try { await visit(o.brand.name, await api.click(o.id, sharedBy)); } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   }
   const share = () => user ? Share.share({ message: `${pct(o.publicBps)} back at ${o.brand.name}: ${WEB_URL}/b/${o.brand.slug}?r=${user.refCode}` }).catch(() => {}) : router.push("/login");
   const row = (k: string, v: string) => <View style={{ flexDirection: "row", justifyContent: "space-between", gap: 16, paddingVertical: 11, borderTopWidth: 1, borderColor: color.line }}><Text v="soft">{k}</Text><Text v="semi" style={{ flexShrink: 1, textAlign: "right" }}>{v}</Text></View>;
   return <View style={{ gap: 14, marginTop: 10 }}><Text v="semi" style={{ fontSize: 19 }}>{o.title}</Text>
     <View style={{ backgroundColor: color.wash, borderRadius: 16, padding: 16, gap: 12 }}><Text>If you spend</Text>
-      <View style={{ flexDirection: "row", gap: 8 }}>{[500, 1000, 2500, 5000].map((n) => <Pressable key={n} accessibilityRole="button" accessibilityState={{ selected: n === spend }} onPress={() => { tap(); setSpend(n); }} style={{ flex: 1, minHeight: 44, borderRadius: 10, alignItems: "center", justifyContent: "center", backgroundColor: n === spend ? "#3b0d14" : "#fff" }}><Text v="semi" style={{ color: n === spend ? "#fff" : color.ink }}>{inr(n * 100)}</Text></Pressable>)}</View>
+      <View style={{ flexDirection: "row", gap: 8 }}>{[500, 1000, 2500, 5000].map((n) => <Pressable key={n} accessibilityRole="button" accessibilityState={{ selected: n === spend }} onPress={() => { tap(); setSpend(n); }} style={{ flex: 1, minHeight: 44, borderRadius: 10, alignItems: "center", justifyContent: "center", backgroundColor: n === spend ? color.ink : "#fff" }}><Text v="semi" style={{ color: n === spend ? "#fff" : color.ink }}>{inr(n * 100)}</Text></Pressable>)}</View>
       <Text accessibilityLiveRegion="polite"><Text style={{ fontFamily: font.bold, fontSize: 32, lineHeight: 38, color: color.redText }}>{inr(back)}</Text> comes back to you</Text></View>
     <Button title={user ? `Shop and get ${pct(bps)} back` : `Sign in and get ${pct(bps)} back`} onPress={shop} busy={busy} /><Problem>{error}</Problem>
     {o.sharerBps > 0 && <Button light title={`Share and earn ${pct(o.sharerBps)}`} onPress={share} />}

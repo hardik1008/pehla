@@ -1,17 +1,19 @@
 "use client";
-import { countdown, dropState, inr, matchesSvg, pct, type Drop, type Drops as DropList, type MyDrops } from "@pehla/shared";
+import { countdown, dropState, inr, matchesSvg, pct, type Drop, type Drops as DropList, type MyDrops, type Visit } from "@pehla/shared";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api } from "@/lib/api";
+import { api } from "@pehla/web-ui/api";
 import { PushCard } from "./push";
-import { Label } from "./ui";
-import { useUser } from "./user";
+import { Leave } from "./leave";
+import { Photo } from "./ui";
+import { useUser } from "@pehla/web-ui/user";
 
 /** Live and upcoming drops. Polls while the tab is visible; the API answers everyone from a one-second cache. */
 export function Drops({ first, slug, sharedBy }: { first: DropList; slug?: string; sharedBy?: string }) {
-  const { user } = useUser(), router = useRouter(), path = usePathname();
+  const { user, who } = useUser(), router = useRouter(), path = usePathname();
   const [items, setItems] = useState(first.items), [mine, setMine] = useState<MyDrops>(), [now, setNow] = useState(() => Date.parse(first.now)), [busy, setBusy] = useState(""), [msg, setMsg] = useState<{ id: string; text: string }>();
+  const [leaving, setLeaving] = useState<{ name: string; visit: Visit }>();
   const skew = useRef(0);
   const loadMine = useCallback(() => (user ? api.myDrops().then(setMine, () => {}) : setMine(undefined)), [user]);
   useEffect(() => { loadMine(); }, [loadMine]);
@@ -29,16 +31,16 @@ export function Drops({ first, slug, sharedBy }: { first: DropList; slug?: strin
   if (!shown.length) return null;
   const toLogin = () => router.push(`/login?next=${encodeURIComponent(path + (sharedBy ? `?r=${encodeURIComponent(sharedBy)}` : ""))}`);
   async function act(d: Drop, what: () => Promise<unknown>) {
-    if (!user) return toLogin();
+    if (!(await who())) return toLogin();
     setBusy(d.id); setMsg(undefined);
     try { await what(); } catch (e) { setMsg({ id: d.id, text: (e as Error).message }); }
     await loadMine(); setBusy("");
   }
-  return <section className="band drops" aria-label="Drops">{shown.map((d) => {
+  return <section className="band drops" aria-label="Drops">{leaving && <Leave {...leaving} close={() => setLeaving(undefined)} />}{shown.map((d) => {
     const s = dropState(d, now, mine), reminded = mine?.reminders.includes(d.id), claim = mine?.claims.find((c) => c.dropId === d.id), off = busy === d.id;
-    const go = () => act(d, async () => location.assign((await api.claimDrop(d.id, sharedBy)).url));
+    const go = () => act(d, async () => setLeaving({ name: d.brand.name, visit: await api.claimDrop(d.id, sharedBy) }));
     return <article key={d.id} className="drop">
-      {!slug && <Link href={`/b/${d.brand.slug}`} aria-label={d.brand.name}><Label category={d.brand.category} index={d.brand.palette} /></Link>}
+      {!slug && <Link href={`/b/${d.brand.slug}`} aria-label={d.brand.name}><Photo brand={d.brand} /></Link>}
       <div><h2>{pct(d.bps)} back{slug ? "" : ` at ${d.brand.name}`}</h2><p>For the first {d.slots} buyers, on up to {inr(d.orderCapPaise)}. The usual rate is {pct(user?.isMember ? d.memberBps : d.publicBps)}.</p>
         <div className="matches" aria-hidden dangerouslySetInnerHTML={{ __html: matchesSvg(d.left, d.slots) }} />
         <p className="left"><b>{s === "upcoming" ? `${d.slots} places` : `${d.left} of ${d.slots} left`}</b><span suppressHydrationWarning>{s === "upcoming" ? `Starts in ${countdown(Date.parse(d.startsAt) - now)}` : s === "held" ? `Your place is held for ${countdown(Date.parse(claim!.expiresAt) - now)}` : `Ends in ${countdown(Date.parse(d.endsAt) - now)}`}</span></p></div>

@@ -2,7 +2,7 @@
 
 Give these to Claude Code one at a time, in order. Commit after each. `CLAUDE.md` holds the standing rules, so the prompts don't repeat them.
 
-**Prompts 1 to 7, 17 (notifications) and 19 (launch days) are already built in this repository.** Keep them to rebuild from scratch or to explain the product. **Start from prompt 8.**
+**Prompts marked "built" are already in this repository.** Keep them to rebuild from scratch or to explain the product. **Start from prompt 8.**
 
 Add this to the end of any prompt:
 
@@ -10,25 +10,25 @@ Add this to the end of any prompt:
 
 ## Built
 
-### 1. Product and architecture
+### 1. Product and architecture (built)
 > Design a cashback marketplace where startups from our campus sell to students and the public. Three audiences: shoppers who want money back, founders who want customers, and admins who approve and pay. Shoppers click through to the startup's own store, the store's server reports the order, and cashback unlocks after the return window. Verified campus emails get a higher rate. Anyone can share a link and earn when a friend buys. Startups prepay, so we never owe money we haven't received. Choose the simplest architecture that is correct with money and can grow. Write down the decisions, the money flows and what you are leaving out.
 
-### 2. Ledger and schema
+### 2. Ledger and schema (built)
 > Build the PostgreSQL schema and a double-entry ledger in integer paise. The database must reject unbalanced journals, edits to entries, and negative user balances. Copy offer terms onto each click. Prove with tests that twenty parallel copies of one order pay once, parallel withdrawals can't overspend, returns undo exactly, and concurrent releases don't deadlock.
 
-### 3. API
+### 3. API (built)
 > Build the Fastify API: email code login, public offer feed with search and cursor paging, clicks, wallet, withdrawals with idempotency keys, founder studio, admin queue, and an HMAC-signed order API for stores. Add rate limits, origin checks, revocable sessions, health checks and clean shutdown. Test that people can only reach what is theirs.
 
-### 4. Visual identity
-> Give the product its own look, inspired by Indian matchbox labels: flat poster colours, sunbursts, bordered labels, chunky lettering. Generate a label for every startup from its category and colour, so a founder with no designer still looks great. Use the same artwork on web and mobile. Avoid generic gradients and dashboard tiles.
+### 4. Visual identity (built)
+> Make it look like a shop investors would trust: white pages, near-black text, one red, large product photos and one strong typeface. Keep one thing nobody else has: a numbered matchbox label that each buyer collects. Generate its artwork from the startup's category and colour, and use it where a photo is missing. Use the same look on web and mobile.
 
-### 5. Web app
-> Build the Next.js web app: discover, startup page with a live "spend this, get this back" calculator, login, wallet and withdrawals, founder studio with charts and a cost preview, and admin. Public pages render on the server. Cover loading, empty, error, dark mode, keyboard use and 390px phones.
+### 5. Web app (built)
+> Build the Next.js web app: discover, startup page with a live "spend this, get this back" calculator, login, wallet and withdrawals, and a founder studio with charts and a cost preview. Public pages render on the server. Cover loading, empty, error, dark mode, keyboard use and 390px phones.
 
-### 6. Mobile app
+### 6. Mobile app (built)
 > Build the Expo app for iOS and Android with discover, startup, login, wallet and profile. Reuse the shared client, money maths and artwork. Store the session in the Keychain or Keystore. Add haptics, pull to refresh, native sharing and safe retries.
 
-### 7. Delivery basics
+### 7. Delivery basics (built)
 > Add Dockerfiles, CI, sample data, a browser test of the full journey, a store integration guide and a README that gets a new developer running in five minutes.
 
 ## Next: needed before real money
@@ -53,13 +53,13 @@ Add this to the end of any prompt:
 
 ## Next: growth
 
-### 14. One-click store connections
+### 14. One-click store connections (partly built)
 > Build a Shopify app and a WooCommerce plugin that save the click id, report paid orders and report refunds automatically. Add a test mode in the studio that shows founders each step passing or failing.
 
-### 15. Partial returns
+### 15. Partial returns (built)
 > Support partial refunds. Keep order revisions, reduce cashback in proportion, and handle refunds that arrive after release. Extend the ledger tests to cover every order of events.
 
-### 16. Photos and founder pages
+### 16. Photos and founder pages (partly built)
 > Let founders upload product photos and a short founder video through signed uploads. Resize, strip metadata, check content, and serve from a CDN. Keep the matchbox label as the fallback and the frame.
 
 ### 17. Notifications (built)
@@ -76,3 +76,21 @@ Add this to the end of any prompt:
 
 ### 21. Scale test
 > Load-test staging with a realistic mix: [N] shoppers browsing, 5% clicking, bursts of orders for one popular startup. Find the first bottleneck with measurements, fix only that, and repeat until we hold [target] at p95 under 300 ms.
+
+### 22. Store connection engine (built)
+> Build one onboarding engine for every kind of store: Shopify, WooCommerce, own website, Instagram or WhatsApp, and affiliate networks. Detect which one a founder uses, walk them through it, and prove it with test orders before any shopper is sent there. Log every message with what we did about it. Keep checking after launch, hide stores that stop reporting, and bring them back when they recover. Test it strictly: forged messages, repeats, returns in any order, dead pages and silence.
+
+### 23. Admin app (built)
+> Build the team's side as its own app on its own address, usable on a phone. Include a business overview, one review queue, stores with their connection health, withdrawals, people with block and unblock, product reviews, and a log of every action. The shop must not contain or forward any of it. Ask for proof of identity before money moves.
+
+### 24. Trust features (built)
+> Fix what people dislike most about cashback apps. Show each order's progress step by step. Let shoppers report a missing order and approve it if the startup doesn't answer in 72 hours. Let only real buyers write reviews. Give every buyer a permanent customer number. Give founders a page of verified numbers to show investors.
+
+### 25. Connect the first real stores
+> We have a real [Shopify / WooCommerce / network] store ready: [details]. Connect it on staging, compare every field in its real messages with what `adapters.ts` reads, fix any difference, and add those messages (with personal details removed) as test cases.
+
+### 26. Passkeys in the mobile app
+> Add passkey sign-in and confirmation to the Expo app for iOS and Android, using the same server endpoints. Set up the domain association files. Test on real phones.
+
+### 27. Browser extension
+> Build a small extension that tells a shopper when the shop they are on gives cashback on Pehla, and activates it in one click. Read only the shop's address, and only for shops on our list. Never replace another site's referral.
