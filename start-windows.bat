@@ -16,6 +16,14 @@ if not exist "%NODE_DIR%\node.exe" (
   del .local\node.zip
 )
 set "PATH=%NODE_DIR%;%PATH%"
+if not exist "%SystemRoot%\System32\msvcp140.dll" goto :runtime
+if not exist "%SystemRoot%\System32\vcruntime140_1.dll" goto :runtime
+goto :parts
+:runtime
+echo The database needs a free Microsoft part. Choose Yes if Windows asks for permission...
+curl.exe -fL --retry 3 -o .local\vc_redist.exe "https://aka.ms/vs/17/release/vc_redist.x64.exe" || goto :failed
+start "" /wait .local\vc_redist.exe /install /passive /norestart
+:parts
 echo Getting the parts Pehla needs. The first time takes a few minutes...
 call npx.cmd --yes pnpm@10.28.0 install --frozen-lockfile || goto :failed
 call npx.cmd --yes pnpm@10.28.0 run local %* || goto :failed
