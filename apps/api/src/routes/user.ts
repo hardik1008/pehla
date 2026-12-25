@@ -1,50 +1,23 @@
 import type { FastifyInstance } from "fastify";
-import type { MyDrops, Notifications, Wallet } from "@pehla/shared";
+import { PUSH_TOPICS, type MyDrops, type Notifications, type PushSettings, type Wallet } from "@pehla/shared";
 import { z } from "zod";
-import { clearSession, currentUser, requireUser, sendCode, sessionToken, setSession, verifyCode } from "../auth";
+import { currentUser, requireConfirmed, requireUser, sessionToken } from "../auth";
 import { config } from "../config";
 import { sha256 } from "../crypto";
-import { pool, q } from "../db";
+import { pool, q, tx } from "../db";
+import { emit } from "../events";
+import { isPushEndpoint, testKey } from "../push";
 import { claimDrop } from "../drops";
-import { HttpError, notFound } from "../errors";
+import { notFound } from "../errors";
 import { balance } from "../ledger";
 import { createClick, requestPayout } from "../rewards";
 
-const email = z.string().trim().toLowerCase().pipe(z.email("Enter a valid email address.").max(200));
 const uuid = z.uuid("That link isn't valid.");
 const ref = z.string().max(20).optional();
 // Limits follow the person, not the address: a campus shares one.
 const person = (r: any) => { const t = sessionToken(r); return t ? `s:${sha256(t).toString("base64url")}` : `ip:${r.ip}`; };
 const perPerson = (max: number) => ({ config: { rateLimit: { max, timeWindow: "1 minute", keyGenerator: person } } });
-// Also limited per address, so one inbox can't be flooded from many IPs.
-const perEmail = (what: string) => ({ config: { rateLimit: { max: 5, timeWindow: "10 minutes", hook: "preHandler" as const, keyGenerator: (r: any) => `${what}:${String(r.body?.email ?? r.ip).trim().toLowerCase().slice(0, 200)}` } } });
-
-// Email and address together, so nobody can lock someone else out. The code itself dies after five wrong guesses.
-const perGuesser = { config: { rateLimit: { max: 20, timeWindow: "1 minute", hook: "preHandler" as const, keyGenerator: (r: any) => `verify:${r.ip}:${String(r.body?.email ?? "").trim().toLowerCase().slice(0, 200)}` } } };
-
 export async function userRoutes(app: FastifyInstance) {
-  const codesPerAddress = app.createRateLimit({ max: 200, timeWindow: "1 minute", keyGenerator: (r) => `codes:${r.ip}` });
-  app.post("/v1/auth/code", perEmail("mail"), async (req) => {
-    const l = await codesPerAddress(req);
-    if (!l.isAllowed && l.isExceeded) throw new HttpError(429, "slow_down", "Too many sign-ins from this network. Try again in a minute.");
-    const b = z.object({ email }).parse(req.body);
-    return { ok: true, devCode: await sendCode(b.email) };
-  });
-  app.post("/v1/auth/verify", perGuesser, async (req, reply) => {
-    const b = z.object({ email, code: z.string().trim().regex(/^\d{6}$/, "Enter the 6-digit code.") }).parse(req.body);
-    const { user, token } = await verifyCode(b.email, b.code);
-    if (req.headers["x-client"] === "mobile") return { user, token };
-    setSession(reply, token);
-    return { user };
-  });
-  app.post("/v1/auth/logout", async (req, reply) => {
-    const t = sessionToken(req);
-    if (t) await pool.query("delete from sessions where token_hash = $1", [sha256(t)]);
-    clearSession(reply);
-    return { ok: true };
-  });
-  app.get("/v1/me", async (req) => ({ user: await currentUser(req) }));
-
   app.post("/v1/clicks", perPerson(60), async (req) => {
     const b = z.object({ offerId: uuid, ref }).parse(req.body);
     return { url: await createClick(b.offerId, await currentUser(req), b.ref) };
@@ -82,6 +55,40 @@ export async function userRoutes(app: FastifyInstance) {
     return { ok: true };
   });
 
+  app.get("/v1/push", async (req): Promise<PushSettings> => {
+    const u = await requireUser(req);
+    return { publicKey: config.VAPID_PUBLIC_KEY ?? null, muted: (await q(pool, "select topic from push_muted where user_id = $1", [u.id])).map((r) => r.topic) };
+  });
+  const key = z.string().regex(/^[\w-]+=*$/).max(200);
+  const Device = z.discriminatedUnion("kind", [
+    z.object({ kind: z.literal("web"), token: z.string().max(1000).refine(isPushEndpoint, "This browser’s push service isn’t supported."), keys: z.object({ p256dh: key, auth: key }) }),
+    z.object({ kind: z.literal("expo"), token: z.string().max(200).regex(/^Expo(nent)?PushToken\[[\w-]+\]$/) }),
+  ]);
+  app.post("/v1/push/devices", perPerson(30), async (req) => {
+    const u = await requireUser(req), d = Device.parse(req.body);
+    // The same phone signed in as someone else moves to that person.
+    await pool.query(`insert into devices (user_id, kind, token, keys) values ($1,$2,$3,$4)
+      on conflict (token) do update set user_id = excluded.user_id, keys = excluded.keys, seen_at = now()`, [u.id, d.kind, d.token, d.kind === "web" ? d.keys : null]);
+    // Ten devices is plenty. Forget the ones unused the longest.
+    await pool.query("delete from devices where id in (select id from devices where user_id = $1 order by seen_at desc offset 10)", [u.id]);
+    return { ok: true };
+  });
+  app.post("/v1/push/devices/remove", perPerson(30), async (req) => {
+    const u = await requireUser(req), { token } = z.object({ token: z.string().max(1000) }).parse(req.body);
+    await pool.query("delete from devices where user_id = $1 and token = $2", [u.id, token]);
+    return { ok: true };
+  });
+  app.post("/v1/push/topics", perPerson(60), async (req) => {
+    const u = await requireUser(req), b = z.object({ topic: z.enum(PUSH_TOPICS.map((t) => t.id) as [string, ...string[]]), on: z.boolean() }).parse(req.body);
+    await pool.query(b.on ? "delete from push_muted where user_id = $1 and topic = $2" : "insert into push_muted values ($1,$2) on conflict do nothing", [u.id, b.topic]);
+    return { ok: true };
+  });
+  app.post("/v1/push/test", perPerson(5), async (req) => {
+    const u = await requireUser(req);
+    await tx((c) => emit(c, "push.test", testKey(), u.id, {}));
+    return { ok: true };
+  });
+
   app.get("/v1/wallet", async (req): Promise<Wallet> => {
     const u = await requireUser(req);
     const [pendingPaise, availablePaise, conversions, payouts] = await Promise.all([
@@ -96,7 +103,7 @@ export async function userRoutes(app: FastifyInstance) {
     return { pendingPaise, availablePaise, minPayoutPaise: config.minPayoutPaise, conversions, payouts };
   });
   app.post("/v1/payouts", perPerson(10), async (req) => {
-    const u = await requireUser(req);
+    const { user: u } = await requireConfirmed(req);
     const key = z.string({ error: "Missing idempotency key." }).min(8).max(100).parse(req.headers["idempotency-key"]);
     const b = z.object({ amountPaise: z.number().int().positive().max(1e9), upi: z.string().trim().regex(/^[\w.-]{2,60}@[a-zA-Z]{2,30}$/, "Enter a UPI ID like name@bank.") }).parse(req.body);
     return requestPayout(u.id, key, b.amountPaise, b.upi);

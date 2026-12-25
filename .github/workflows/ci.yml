@@ -19,4 +19,11 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm test
       - run: pnpm build
+      - name: The built API starts
+        working-directory: apps/api
+        env: { NODE_ENV: production, DATABASE_URL: "postgres://postgres@localhost:5432/pehla_test", SMTP_URL: "smtp://localhost:2525" }
+        run: |
+          export APP_KEY=$(openssl rand -base64 32)
+          node dist/server.js & 
+          for i in $(seq 20); do curl -sf localhost:4000/readyz && exit 0; sleep 0.5; done; exit 1
       - run: pnpm --filter @pehla/mobile exec expo export --platform all --output-dir /tmp/mobile

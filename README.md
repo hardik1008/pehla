@@ -29,4 +29,4 @@ createdb -h localhost -U postgres pehla_test
 pnpm typecheck && pnpm test
 node e2e/smoke.mjs     # needs Playwright, a seeded database and `pnpm dev` running
 ```
-See [architecture](docs/ARCHITECTURE.md), [store integration](docs/INTEGRATION.md) and the [prompt pack](docs/PROMPTS.md).
+See [architecture](docs/ARCHITECTURE.md), [store integration](docs/INTEGRATION.md), [push setup](docs/PUSH.md) and the [prompt pack](docs/PROMPTS.md).

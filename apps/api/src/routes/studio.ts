@@ -1,7 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import type { Studio, StudioDrop } from "@pehla/shared";
 import { z } from "zod";
-import { requireUser } from "../auth";
+import { requireConfirmed, requireUser } from "../auth";
 import { config, isProd } from "../config";
 import { seal, token } from "../crypto";
 import { pool, q } from "../db";
@@ -94,7 +94,7 @@ export async function studioRoutes(app: FastifyInstance) {
     } catch (e: any) { if (e.code === "23P01") throw conflict("overlap", "This offer already has a drop at that time."); throw e; }
   });
   app.post("/v1/studio/secret", async (req) => {
-    const b = await myBrand((await requireUser(req)).id), secret = `pk_${token(32)}`;
+    const b = await myBrand((await requireConfirmed(req)).user.id), secret = `pk_${token(32)}`;
     await pool.query("update brands set secret_enc = $2 where id = $1", [b.id, seal(secret)]);
     return { brandId: b.id, secret };
   });

@@ -9,11 +9,13 @@ import { checkOrigin } from "./auth";
 import { config, isProd } from "./config";
 import { pool } from "./db";
 import { HttpError } from "./errors";
+import { accountRoutes } from "./routes/account";
 import { adminRoutes } from "./routes/admin";
 import { brandApiRoutes } from "./routes/brand-api";
 import { publicRoutes } from "./routes/public";
 import { studioRoutes } from "./routes/studio";
 import { userRoutes } from "./routes/user";
+import { whatsappRoutes } from "./routes/whatsapp";
 
 export async function buildApp() {
   const app = Fastify({
@@ -45,7 +47,9 @@ export async function buildApp() {
   app.get("/healthz", { config: { rateLimit: false } }, async () => ({ ok: true }));
   app.get("/readyz", { config: { rateLimit: false } }, async () => { await pool.query("select 1"); return { ok: true }; });
   await app.register(publicRoutes);
+  await app.register(accountRoutes);
   await app.register(userRoutes);
+  await app.register(whatsappRoutes);
   await app.register(studioRoutes);
   await app.register(adminRoutes);
   await app.register(brandApiRoutes);

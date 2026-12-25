@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "@/lib/api";
+import { PushCard } from "./push";
 import { Label } from "./ui";
 import { useUser } from "./user";
 
@@ -47,7 +48,7 @@ export function Drops({ first, slug, sharedBy }: { first: DropList; slug?: strin
         {s === "held" && <button className="btn big" disabled={off} onClick={go}>Go to the store</button>}
         {s === "ordered" && <p className="done">You got one. It’s in your <Link href="/wallet">wallet</Link>.</p>}
         {s === "sold_out" && <p className="done">All taken. A place reopens if someone doesn’t order.</p>}
-        {s === "live" && <small>We hold your place for {d.holdMinutes} minutes.</small>}{s === "held" && <small>Order before the time runs out to keep this rate.</small>}{s === "upcoming" && <small>We’ll email you ten minutes before.</small>}
+        {s === "live" && <small>We hold your place for {d.holdMinutes} minutes.</small>}{s === "held" && <small>Order before the time runs out to keep this rate.</small>}{s === "upcoming" && <small>We’ll tell you ten minutes before.</small>}{s === "upcoming" && reminded && <PushCard compact />}
         {msg?.id === d.id && <p role="alert">{msg.text}</p>}</div></article>;
   })}</section>;
 }

@@ -1,31 +1,38 @@
 "use client";
+import type { CodeSent, User } from "@pehla/shared";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
-import { Matchbox } from "@/components/ui";
+import { useEffect, useState } from "react";
+import { CodeInput, Matchbox } from "@/components/ui";
 import { useUser } from "@/components/user";
 import { api } from "@/lib/api";
+import { passkeySignIn, passkeysWork } from "@/lib/passkey";
 /** Only same-site paths, so a crafted link can't send people elsewhere after sign-in. */
 function nextPath() {
   const raw = new URLSearchParams(location.search).get("next") ?? "/";
   try { const u = new URL(raw, location.origin); return u.origin === location.origin ? u.pathname + u.search : "/"; } catch { return "/"; }
 }
 export default function Login() {
-  const { setUser } = useUser(), router = useRouter();
-  const [email, setEmail] = useState(""), [code, setCode] = useState(""), [sent, setSent] = useState(false), [dev, setDev] = useState<string>(), [busy, setBusy] = useState(false), [error, setError] = useState("");
-  async function submit(e: React.FormEvent) {
-    e.preventDefault(); setBusy(true); setError("");
-    try {
-      if (!sent) { const r = await api.requestCode(email); setDev(r.devCode); setSent(true); }
-      else { setUser((await api.verifyCode(email, code)).user); router.replace(nextPath()); }
-    } catch (x) { setError((x as Error).message); } finally { setBusy(false); }
-  }
+  const { setUser, phoneLogin } = useUser(), router = useRouter();
+  const [by, setBy] = useState<"phone" | "email">("phone"), [who, setWho] = useState({ phone: "", email: "" }), [agree, setAgree] = useState(false), [code, setCode] = useState(""), [sent, setSent] = useState<CodeSent>(), [keys, setKeys] = useState(false), [busy, setBusy] = useState(false), [error, setError] = useState("");
+  useEffect(() => setKeys(passkeysWork()), []);
+  const way = phoneLogin ? by : "email", phone = way === "phone";
+  const run = async (f: () => Promise<unknown>) => { setBusy(true); setError(""); try { await f(); } catch (x) { setError((x as Error).message); } finally { setBusy(false); } };
+  const enter = (u: User) => { setUser(u); router.replace(nextPath()); };
+  const submit = (e: React.FormEvent) => { e.preventDefault(); run(async () => {
+    if (!sent) { setCode(""); setSent(await api.requestCode(phone ? { phone: who.phone } : { email: who.email })); }
+    else enter((await api.verifyCode(sent.challengeId, code, phone && agree)).user);
+  }); };
   return <section className="band login"><form onSubmit={submit}>
-    <h1>{sent ? "Check your email" : "Sign in"}</h1><p>{sent ? `We sent a 6-digit code to ${email}.` : "Use your campus email to get the higher campus rates."}</p>
-    {!sent ? <><label htmlFor="email">Email</label><input id="email" type="email" required autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} /></>
-      : <><label htmlFor="code">Code</label><input key="code" id="code" className="code" required autoFocus inputMode="numeric" autoComplete="one-time-code" pattern="\d{6}" maxLength={6} value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))} />
-        {dev && <p className="note">Development only: your code is {dev}</p>}</>}
+    <h1>{!sent ? "Sign in" : phone ? "Check WhatsApp" : "Check your email"}</h1>
+    <p>{sent ? `We sent a 6-digit code to ${who[way]}. It works for ten minutes.` : phone ? "New here? This creates your account too." : "Use your campus email to get the higher campus rates."}</p>
+    {sent ? <CodeInput value={code} onChange={setCode} dev={sent.devCode} /> : <>
+      {phoneLogin && <div className="tabs" role="group" aria-label="How to sign in">{(["phone", "email"] as const).map((w) => <button key={w} type="button" aria-pressed={by === w} onClick={() => { setBy(w); setError(""); }}>{w === "phone" ? "WhatsApp" : "Email"}</button>)}</div>}
+      {phone ? <><label htmlFor="phone">Mobile number</label><div className="phone"><span>+91</span><input id="phone" type="tel" required autoComplete="tel-national" inputMode="tel" maxLength={16} value={who.phone} onChange={(e) => setWho({ ...who, phone: e.target.value })} /></div>
+        <label className="agree"><input type="checkbox" checked={agree} onChange={(e) => setAgree(e.target.checked)} /><span>Send me cashback, withdrawal and drop updates from Pehla on WhatsApp. I can stop any time.</span></label></>
+        : <><label htmlFor="email">Email</label><input id="email" type="email" required autoComplete="email" value={who.email} onChange={(e) => setWho({ ...who, email: e.target.value })} /></>}</>}
     {error && <p role="alert" className="error">{error}</p>}
-    <button className="btn big" disabled={busy}>{busy ? "One moment…" : sent ? "Sign in" : "Email me a code"}</button>
-    {sent && <button type="button" className="link" onClick={() => { setSent(false); setCode(""); setError(""); }}>Use a different email</button>}
+    <button className="btn big" disabled={busy}>{busy ? "One moment…" : sent ? "Sign in" : phone ? "Send code on WhatsApp" : "Email me a code"}</button>
+    {sent ? <button type="button" className="link" onClick={() => { setSent(undefined); setError(""); }}>Change it or get a new code</button>
+      : keys && <button type="button" className="btn big ghost" disabled={busy} onClick={() => run(async () => enter(await passkeySignIn()))}>Use a passkey</button>}
   </form><Matchbox category="events" index={0} name="Pehla" /></section>;
 }

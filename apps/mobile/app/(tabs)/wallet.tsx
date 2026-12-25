@@ -4,11 +4,12 @@ import { useCallback, useRef, useState } from "react";
 import { ActivityIndicator, RefreshControl, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { api } from "@/lib/api";
+import { useConfirm } from "@/lib/confirm";
 import { useSession } from "@/lib/session";
 import { Button, color, font, Input, Problem, Text } from "@/lib/ui";
 const day = (s: string) => new Date(s).toLocaleDateString("en-IN", { day: "numeric", month: "short" });
 export default function WalletScreen() {
-  const top = useSafeAreaInsets().top, { user } = useSession();
+  const top = useSafeAreaInsets().top, { user } = useSession(), guard = useConfirm();
   const [w, setW] = useState<Wallet>(), [error, setError] = useState(""), [msg, setMsg] = useState(""), [open, setOpen] = useState(false), [busy, setBusy] = useState(false), [refreshing, setRefreshing] = useState(false), [amount, setAmount] = useState(""), [upi, setUpi] = useState("");
   const key = useRef<string>(undefined); // One key per attempt, so a retry can't withdraw twice.
   const load = useCallback(() => api.wallet().then((x) => { setW(x); setError(""); }, (e) => setError(e.message)), []);
@@ -16,7 +17,7 @@ export default function WalletScreen() {
   if (!user) return <View style={{ flex: 1, paddingTop: top + 32, paddingHorizontal: 20, gap: 16, backgroundColor: color.gold }}><Text v="h1">Your cashback lives here</Text><Text>Sign in to see what you’ve earned and send it to your UPI.</Text><Button title="Sign in" onPress={() => router.push("/login")} /></View>;
   async function withdraw() {
     setBusy(true); setError(""); setMsg(""); key.current ??= `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-    try { const p = Math.round(Number(amount) * 100); if (!(p > 0)) throw Object.assign(new Error("Enter an amount in rupees."), { status: 400 }); await api.withdraw(p, upi, key.current); key.current = undefined; setMsg(`${inr(p)} is on its way to ${upi}.`); setAmount(""); setOpen(false); await load(); }
+    try { const p = Math.round(Number(amount) * 100); if (!(p > 0)) throw Object.assign(new Error("Enter an amount in rupees."), { status: 400 }); await guard(() => api.withdraw(p, upi, key.current!)); key.current = undefined; setMsg(`${inr(p)} is on its way to ${upi}.`); setAmount(""); setOpen(false); await load(); }
     catch (x: any) { if (x.status >= 400 && x.status < 500) key.current = undefined; setError(x.message); } finally { setBusy(false); }
   }
   const row = (id: string, title: string, sub: string, amt: number, state: string, c = color.ink) => <View key={id} accessible style={{ flexDirection: "row", gap: 12, paddingVertical: 14, borderTopWidth: 1, borderColor: color.line }}><View style={{ flex: 1 }}><Text v="semi">{title}</Text><Text v="soft">{sub}</Text></View><View style={{ alignItems: "flex-end" }}><Text style={{ fontFamily: font.bold, color: c }}>{inr(amt)}</Text><Text v="soft">{state}</Text></View></View>;

@@ -12,6 +12,6 @@ const config: NextConfig = {
     { key: "content-security-policy", value: csp }, { key: "x-content-type-options", value: "nosniff" },
     { key: "referrer-policy", value: "strict-origin-when-cross-origin" },
     ...(dev ? [] : [{ key: "strict-transport-security", value: "max-age=31536000; includeSubDomains" }]),
-  ] }],
+  ] }, { source: "/sw.js", headers: [{ key: "cache-control", value: "no-cache" }] }],
 };
 export default config;

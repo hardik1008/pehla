@@ -1,8 +1,9 @@
-import { inr, pct } from "@pehla/shared";
+import { inr, pct, type PushTopic } from "@pehla/shared";
 import type { PoolClient } from "pg";
 import { config } from "./config";
 import { pool, q, tx } from "./db";
 import { sendMail } from "./mail";
+import { Permanent, sendWhatsappUpdate, TEMPLATES, whatsappReady } from "./whatsapp";
 
 type Money = { brand: string; paise: number };
 export type EventMap = {
@@ -13,10 +14,25 @@ export type EventMap = {
   "payout.failed": { paise: number; upi: string };
   "brand.first_order": Money;
   "brand.low_funds": Money;
+  "push.test": Record<string, never>;
+  "security.login": { device: string };
+  "security.changed": { what: string };
   "drop.soon": { brand: string; slug: string; bps: number; slots: number; startsAt: string };
 };
 export type EventType = keyof EventMap;
-const EMAILED = new Set<EventType>(["cashback.unlocked", "payout.paid", "payout.failed", "brand.first_order", "brand.low_funds", "drop.soon"]);
+const TOPIC: Record<EventType, PushTopic | null> = {
+  "cashback.tracked": "cashback", "cashback.unlocked": "cashback", "cashback.reversed": "cashback", "payout.paid": "payouts", "payout.failed": "payouts",
+  "brand.first_order": "selling", "brand.low_funds": "selling", "drop.soon": "drops", "push.test": null, "security.login": null, "security.changed": null,
+};
+// These can't wait for morning: a drop is about to start, or money didn't arrive.
+const URGENT = new Set<EventType>(["drop.soon", "payout.failed", "push.test", "security.login", "security.changed"]);
+/** Quiet hours are 10pm to 8am in India, which has one time zone and no clock changes. */
+export function pushTime(type: EventType, now = new Date()): Date {
+  const ist = new Date(now.getTime() + 330 * 60_000), h = ist.getUTCHours();
+  if (URGENT.has(type) || (h >= 8 && h < 22)) return now;
+  return new Date(Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth(), ist.getUTCDate() + (h >= 22 ? 1 : 0), 8) - 330 * 60_000);
+}
+const EMAILED = new Set<EventType>(["cashback.unlocked", "payout.paid", "payout.failed", "brand.first_order", "brand.low_funds", "drop.soon", "security.login", "security.changed"]);
 const time = (iso: string, o: Intl.DateTimeFormatOptions) => new Date(iso).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", ...o });
 
 const COPY: { [K in EventType]: (d: EventMap[K]) => { title: string; body: string; href: string } } = {
@@ -27,6 +43,9 @@ const COPY: { [K in EventType]: (d: EventMap[K]) => { title: string; body: strin
   "payout.failed": (d) => ({ title: "Your withdrawal didn’t go through", body: `${inr(d.paise)} is back in your wallet. Check that ${d.upi} is right and try again.`, href: "/wallet" }),
   "brand.first_order": (d) => ({ title: "Your first order from Pehla", body: `Someone just spent ${inr(d.paise)} at ${d.brand}.`, href: "/studio" }),
   "brand.low_funds": (d) => ({ title: `${d.brand} is running low`, body: `You have ${inr(d.paise)} left. Your offers hide when it runs out.`, href: "/studio" }),
+  "security.login": (d) => ({ title: "New sign-in to your account", body: `Someone signed in with ${d.device}. If that wasn’t you, sign them out now.`, href: "/account" }),
+  "security.changed": (d) => ({ title: "Your account was changed", body: `${d.what}. If that wasn’t you, sign out other devices and contact us.`, href: "/account" }),
+  "push.test": () => ({ title: "Notifications are on", body: "This is what an update from Pehla looks like.", href: "/updates" }),
   "drop.soon": (d) => ({ title: `${pct(d.bps)} back at ${d.brand}, from ${time(d.startsAt, { hour: "numeric", minute: "2-digit" })}`, body: `Only the first ${d.slots} buyers get it.`, href: `/b/${d.slug}` }),
 };
 export const render = (type: EventType, data: any) => (COPY[type] as (d: any) => ReturnType<(typeof COPY)["payout.paid"]>)(data);
@@ -35,7 +54,13 @@ export const render = (type: EventType, data: any) => (COPY[type] as (d: any) =>
 export async function emit<K extends EventType>(c: PoolClient, type: K, key: string, userId: string | null, data: EventMap[K]) {
   if (!userId) return;
   await c.query(`with e as (insert into events (dedupe_key, type, user_id, data) values ($1,$2,$3,$4) on conflict do nothing returning id)
-    insert into deliveries (event_id, consumer) select id, unnest($5::text[]) from e`, [`${type}:${key}`, type, userId, data, EMAILED.has(type) ? ["inapp", "email"] : ["inapp"]]);
+    , d as (insert into deliveries (event_id, consumer, next_at)
+      select e.id, c, case when c = 'whatsapp' then $6 else now() end from e, unnest($5::text[]) c join users u on u.id = $3
+      where (c <> 'email' or u.email is not null)
+        and (c <> 'whatsapp' or (u.phone is not null and u.whatsapp_at is not null and not exists (select 1 from push_muted m where m.user_id = $3 and m.topic = $7))))
+    insert into push_deliveries (event_id, device_id, next_at) select e.id, v.id, $6 from e join devices v on v.user_id = $3
+      where not exists (select 1 from push_muted m where m.user_id = $3 and m.topic = $7)`,
+    [`${type}:${key}`, type, userId, data, type === "push.test" ? [] : ["inapp", ...(EMAILED.has(type) ? ["email"] : []), ...(TEMPLATES[type] ? ["whatsapp"] : [])], pushTime(type), TOPIC[type] ?? ""]);
 }
 
 const MAX_ATTEMPTS = 8;
@@ -51,21 +76,26 @@ export async function deliverInApp(limit = 200): Promise<number> {
     return rows.length;
   });
 }
-/** Email leaves our database, so it is at-least-once: lease the row, send, then mark it. A crash means a retry, never a loss. */
-export async function deliverEmail(send = sendMail, limit = 20): Promise<number> {
-  const rows = await q(pool, `with due as (select event_id from deliveries where consumer = 'email' and status = 'waiting' and next_at <= now() order by next_at limit $1 for update skip locked)
+type Row = { event_id: number; attempts: number; type: EventType; data: any; email: string | null; phone: string | null; whatsapp_at: Date | null };
+/** Email and WhatsApp leave our database, so they are at-least-once: lease the row, send, then mark it. A crash means a retry, never a loss. */
+async function deliverOut(consumer: "email" | "whatsapp", send: (r: Row) => Promise<string | void>, limit: number): Promise<number> {
+  const rows = await q<Row>(pool, `with due as (select event_id from deliveries where consumer = $2 and status = 'waiting' and next_at <= now() order by next_at limit $1 for update skip locked)
     update deliveries d set attempts = d.attempts + 1, next_at = now() + interval '5 minutes' from due, events e, users u
-    where d.event_id = due.event_id and d.consumer = 'email' and e.id = d.event_id and u.id = e.user_id returning d.event_id, d.attempts, e.type, e.data, u.email`, [limit]);
+    where d.event_id = due.event_id and d.consumer = $2 and e.id = d.event_id and u.id = e.user_id returning d.event_id, d.attempts, e.type, e.data, u.email, u.phone, u.whatsapp_at`, [limit, consumer]);
   await Promise.all(rows.map(async (r) => {
     try {
-      const n = render(r.type, r.data);
-      await send(r.email, n.title, `${n.body}\n\n${config.WEB_ORIGIN}${n.href}`);
-      await pool.query("update deliveries set status = 'done' where event_id = $1 and consumer = 'email'", [r.event_id]);
+      const late = r.type === "drop.soon" && Date.parse(r.data.startsAt) < Date.now() - 30 * 60_000;
+      const id = late ? null : await send(r);
+      await pool.query("update deliveries set status = 'done', external_id = $3 where event_id = $1 and consumer = $2", [r.event_id, consumer, id ?? null]);
     } catch (e) {
       const wait = Math.min(2 ** r.attempts * 30, 6 * 3600);
-      await pool.query("update deliveries set status = case when attempts >= $3 then 'dead' else 'waiting' end, next_at = now() + make_interval(secs => $4), last_error = $2 where event_id = $1 and consumer = 'email'",
-        [r.event_id, String((e as Error).message).slice(0, 300), MAX_ATTEMPTS, wait]);
+      await pool.query("update deliveries set status = case when $5 or attempts >= $4 then 'dead' else 'waiting' end, next_at = now() + make_interval(secs => $6), last_error = $3 where event_id = $1 and consumer = $2",
+        [r.event_id, consumer, String((e as Error).message).slice(0, 300), MAX_ATTEMPTS, e instanceof Permanent, wait]);
     }
   }));
   return rows.length;
 }
+export const deliverEmail = (send = sendMail, limit = 20) => deliverOut("email", async (r) => { const n = render(r.type, r.data); if (r.email) await send(r.email, n.title, `${n.body}\n\n${config.WEB_ORIGIN}${n.href}`); }, limit);
+export const deliverWhatsapp = (send = whatsappReady ? sendWhatsappUpdate : async () => "not-set-up", limit = 20) =>
+  // They may have said STOP since this was queued.
+  deliverOut("whatsapp", async (r) => { if (r.phone && r.whatsapp_at) return send(r.phone, r.type, r.data); }, limit);

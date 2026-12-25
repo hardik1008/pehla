@@ -18,3 +18,9 @@ export function OfferCard({ offer: o }: { offer: Offer }) {
     <p className="rate"><strong>{pct(o.publicBps)} back</strong>{o.memberBps > o.publicBps && <span>{pct(o.memberBps)} on campus</span>}</p>
   </Link>;
 }
+export function CodeInput({ value, onChange, dev }: { value: string; onChange: (v: string) => void; dev?: string }) {
+  return <><label htmlFor="code">Code</label><input id="code" className="code" required autoFocus inputMode="numeric" autoComplete="one-time-code" pattern="\d{6}" maxLength={6} value={value} onChange={(e) => onChange(e.target.value.replace(/\D/g, ""))} />{dev && <p className="note">Development only: your code is {dev}</p>}</>;
+}
+export function Switch({ name, about, on, onChange }: { name: string; about: string; on: boolean; onChange: () => void }) {
+  return <label className="switch"><span><b>{name}</b><small>{about}</small></span><input type="checkbox" role="switch" checked={on} onChange={onChange} /></label>;
+}

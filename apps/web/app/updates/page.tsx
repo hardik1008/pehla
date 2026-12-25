@@ -2,6 +2,7 @@
 import type { Notifications } from "@pehla/shared";
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import { PushCard } from "@/components/push";
 import { useRequireUser } from "@/components/user";
 import { api } from "@/lib/api";
 export default function Updates() {
@@ -17,7 +18,7 @@ export default function Updates() {
     const t = setInterval(load, 5000);
     return () => clearInterval(t);
   }, [user]);
-  return <section className="band"><h1>Updates</h1>{error && <p role="alert" className="error">{error}</p>}
+  return <section className="band updatespage"><div><h1>Updates</h1>{error && <p role="alert" className="error">{error}</p>}
     {!n ? !error && <p aria-busy>Loading…</p> : n.items.length ? <ul className="rows updates">{n.items.map((i) => <li key={i.id} className={i.unread ? "new" : ""}><Link href={i.href}><b>{i.title}</b><span>{i.body}</span></Link><time dateTime={i.createdAt}>{new Date(i.createdAt).toLocaleDateString("en-IN", { day: "numeric", month: "short" })}</time></li>)}</ul>
-      : <div className="empty"><p>We’ll tell you here when cashback is tracked, unlocked or paid.</p><Link href="/" className="btn">Find something to buy</Link></div>}</section>;
+      : <div className="empty"><p>We’ll tell you here when cashback is tracked, unlocked or paid.</p><Link href="/" className="btn">Find something to buy</Link></div>}</div><PushCard /></section>;
 }

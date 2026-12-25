@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
+import { createHmac } from "node:crypto";
 import type { FastifyInstance } from "fastify";
 import { buildApp } from "../src/app";
 import { signBody } from "../src/crypto";
@@ -6,7 +7,9 @@ import { pool, q } from "../src/db";
 import { balance } from "../src/ledger";
 import { migrate } from "../src/migrate";
 import { announceDrops, releaseExpiredClaims } from "../src/drops";
-import { deliverEmail, deliverInApp } from "../src/events";
+import { deliverEmail, deliverInApp, deliverWhatsapp } from "../src/events";
+import { pushTime } from "../src/events";
+import { checkReceipts, deliverPush, isPushEndpoint, type Result, type Target } from "../src/push";
 import { confirmDue, recordOrder } from "../src/rewards";
 
 let app: FastifyInstance;
@@ -22,8 +25,11 @@ afterAll(async () => { await app.close(); await pool.end(); });
 let n = 0, ip = 0;
 async function login(domain = "mail.example", local = `u${++n}`) {
   const email = `${local}@${domain}`, remoteAddress = `10.0.${++ip >> 8}.${ip & 255}`;
-  const { devCode } = (await app.inject({ method: "POST", url: "/v1/auth/code", payload: { email }, remoteAddress })).json();
-  const { user, token } = (await app.inject({ method: "POST", url: "/v1/auth/verify", payload: { email, code: devCode }, headers: { "x-client": "mobile" }, remoteAddress })).json();
+  return loginAs({ email }, remoteAddress);
+}
+async function loginAs(who: object, remoteAddress = "10.8.0.1", extra: object = {}) {
+  const { devCode, challengeId } = (await app.inject({ method: "POST", url: "/v1/auth/code", payload: who, remoteAddress })).json();
+  const { user, token } = (await app.inject({ method: "POST", url: "/v1/auth/verify", payload: { challengeId, code: devCode, ...extra }, headers: { "x-client": "mobile" }, remoteAddress })).json();
   const call = async (method: any, url: string, payload?: any, headers = {}) => app.inject({ method, url, payload, remoteAddress, headers: { authorization: `Bearer ${token}`, ...headers } });
   return { user, call };
 }
@@ -280,19 +286,165 @@ test("reminders email once, retry on failure, and stop after eight tries", async
   await deliverEmail(async () => { throw new Error("still down"); });
   expect((await admin.call("GET", "/v1/admin/queue")).json().deadDeliveries).toBe(1);
 });
+function fakePush(answer: (t: Target) => Result = () => ({ ok: true })) {
+  const sent: { to: string; title: string }[] = [];
+  const s = async (b: any[]) => b.map((x) => { const r = answer(x.target); if (r.ok) sent.push({ to: x.target.token, title: x.message.title }); return r; });
+  return { sent, send: { web: s, expo: s } };
+}
+const phone = (who: Me, name: string) => who.call("POST", "/v1/push/devices", { kind: "expo", token: `ExponentPushToken[${name}]` });
+const browser = (who: Me, name: string) => who.call("POST", "/v1/push/devices", { kind: "web", token: `https://fcm.googleapis.com/fcm/send/${name}`, keys: { p256dh: "abc", auth: "def" } });
+const pushNow = () => pool.query("update push_deliveries set next_at = now() where status = 'waiting'");
+
+test("push reaches every device once, and retries only the one that failed", async () => {
+  const me = await login();
+  expect((await phone(me, "p1")).statusCode).toBe(200); expect((await browser(me, "b1")).statusCode).toBe(200);
+  await brandCall("/v1/orders", { clickId: await click(me), orderId: "P1", amountPaise: 1000_00 });
+  await pushNow();
+  const first = fakePush((t) => t.kind === "web" ? { ok: false, gone: false, error: "busy" } : { ok: true });
+  await Promise.all([deliverPush(first.send), deliverPush(first.send)]);
+  expect(first.sent).toEqual([{ to: "ExponentPushToken[p1]", title: "₹100 is on its way" }]);
+  await pushNow(); const second = fakePush(); await deliverPush(second.send);
+  expect(second.sent.map((s) => s.to)).toEqual(["https://fcm.googleapis.com/fcm/send/b1"]);
+});
+test("a shared phone never shows the previous person's updates", async () => {
+  const a = await login(), b = await login(), f = fakePush();
+  await phone(a, "shared");
+  await brandCall("/v1/orders", { clickId: await click(a), orderId: "P2", amountPaise: 1000_00 });
+  await phone(b, "shared"); await pushNow(); await deliverPush(f.send);
+  expect(f.sent).toEqual([]);
+  await b.call("POST", "/v1/push/test", {}); await deliverPush(f.send);
+  expect(f.sent.map((s) => s.title)).toEqual(["Notifications are on"]);
+  await a.call("POST", "/v1/push/devices/remove", { token: "ExponentPushToken[shared]" }); // not a's any more
+  await b.call("POST", "/v1/push/test", {}); await deliverPush(f.send);
+  expect(f.sent).toHaveLength(2);
+});
+test("muted topics stay silent, and removed apps are forgotten", async () => {
+  const me = await login(), f = fakePush();
+  await phone(me, "m1"); await phone(me, "m2");
+  await me.call("POST", "/v1/push/topics", { topic: "cashback", on: false });
+  await brandCall("/v1/orders", { clickId: await click(me), orderId: "P3", amountPaise: 1000_00 });
+  await pushNow(); await deliverPush(f.send);
+  expect(f.sent).toEqual([]);
+  await me.call("POST", "/v1/push/test", {});
+  await deliverPush(fakePush((t) => t.token.includes("m1") ? { ok: false, gone: true, error: "uninstalled" } : { ok: true, ticket: "T1" }).send);
+  const left = async () => (await q(pool, "select token from devices where user_id = $1", [me.user.id])).map((r) => r.token);
+  expect(await left()).toEqual(["ExponentPushToken[m2]"]);
+  await pool.query("update push_deliveries set next_at = now() where ticket is not null");
+  await checkReceipts(async () => ({ T1: { status: "error", details: { error: "DeviceNotRegistered" } } }));
+  expect(await left()).toEqual([]);
+});
+test("push waits for morning unless it is urgent, and late drop alerts are dropped", async () => {
+  const ist = (s: string) => new Date(`${s}+05:30`);
+  expect(pushTime("cashback.unlocked", ist("2027-01-05T23:30:00"))).toEqual(ist("2027-01-06T08:00:00"));
+  expect(pushTime("cashback.unlocked", ist("2027-01-06T02:00:00"))).toEqual(ist("2027-01-06T08:00:00"));
+  expect(pushTime("cashback.unlocked", ist("2027-01-06T14:00:00"))).toEqual(ist("2027-01-06T14:00:00"));
+  expect(pushTime("payout.failed", ist("2027-01-06T02:00:00"))).toEqual(ist("2027-01-06T02:00:00"));
+  const id = await makeDrop(5, 4000, 5), me = await login(), f = fakePush();
+  await phone(me, "late"); await me.call("POST", `/v1/drops/${id}/remind`, { on: true }); await announceDrops();
+  await pool.query("update events set data = data || jsonb_build_object('startsAt', now() - interval '1 hour') where type = 'drop.soon' and user_id = $1", [me.user.id]);
+  await deliverPush(f.send);
+  expect(f.sent).toEqual([]);
+});
+test("the server only calls real push services", async () => {
+  for (const bad of ["http://fcm.googleapis.com/x", "https://169.254.169.254/latest", "https://fcm.googleapis.com.evil.example/x", "https://fcm.googleapis.com:8443/x", "https://a@fcm.googleapis.com/x", "https://evilpush.apple.com.example/"]) expect(isPushEndpoint(bad)).toBe(false);
+  expect(isPushEndpoint("https://web.push.apple.com/abc")).toBe(true);
+  const me = await login();
+  expect((await me.call("POST", "/v1/push/devices", { kind: "web", token: "https://localhost/x", keys: { p256dh: "a", auth: "b" } })).statusCode).toBe(400);
+});
 test("two hundred students behind one campus address can all shop", async () => {
   const people = await Promise.all(Array.from({ length: 4 }, () => login()));
   const rs = await Promise.all(Array.from({ length: 200 }, (_, i) => app.inject({ method: "GET", url: "/v1/drops", remoteAddress: "10.9.9.9" }).then(() => people[i % 4]!.call("POST", "/v1/clicks", { offerId }))));
   expect(rs.filter((r) => r.statusCode !== 200)).toEqual([]);
 });
-test("login codes lock after five wrong guesses, and cookies refuse other sites", async () => {
-  const email = "guess@mail.example";
-  const { devCode } = (await app.inject({ method: "POST", url: "/v1/auth/code", payload: { email }, remoteAddress: "9.9.9.9" })).json();
-  const wrong = devCode === "000000" ? "000001" : "000000";
-  const tryCode = (code: string) => app.inject({ method: "POST", url: "/v1/auth/verify", payload: { email, code }, remoteAddress: "9.9.9.8" });
-  for (let i = 0; i < 5; i++) expect((await tryCode(wrong)).statusCode).toBe(400);
-  expect((await tryCode(devCode)).statusCode).toBe(400);
-  expect((await app.inject({ method: "POST", url: "/v1/auth/logout", payload: {}, cookies: { sid: "x" }, headers: { origin: "https://evil.example" } })).statusCode).toBe(403);
+const post = (url: string, payload: object, remoteAddress = "9.9.9.9") => app.inject({ method: "POST", url, payload, remoteAddress });
+test("a code dies after five wrong guesses, works once, and only for whoever asked", async () => {
+  const ask = async () => (await post("/v1/auth/code", { email: "guess@mail.example" })).json();
+  const a = await ask(), wrong = a.devCode === "000000" ? "000001" : "000000";
+  await Promise.all(Array.from({ length: 5 }, () => post("/v1/auth/verify", { challengeId: a.challengeId, code: wrong })));
+  expect((await post("/v1/auth/verify", { challengeId: a.challengeId, code: a.devCode })).statusCode).toBe(400);
+  const mine = await ask(), attacker = await ask(); // a stranger asking for a code doesn't cancel mine
+  if (mine.devCode !== attacker.devCode) expect((await post("/v1/auth/verify", { challengeId: attacker.challengeId, code: mine.devCode })).statusCode).toBe(400);
+  const both = await Promise.all([1, 2].map(() => post("/v1/auth/verify", { challengeId: mine.challengeId, code: mine.devCode })));
+  expect(both.map((r) => r.statusCode).sort()).toEqual([200, 400]);
+});
+test("one inbox gets at most five codes in ten minutes", async () => {
+  const rs = await Promise.all(Array.from({ length: 12 }, (_, i) => post("/v1/auth/code", { email: "flood@mail.example" }, `9.8.7.${i}`)));
+  expect(rs.filter((r) => r.statusCode === 200)).toHaveLength(5);
+});
+test("signing up with a phone number, then adding a campus email", async () => {
+  const me = await loginAs({ phone: "98765 43210" }, "9.1.1.1", { whatsapp: true });
+  expect(me.user).toMatchObject({ phone: "+919876543210", email: null, whatsapp: true, isMember: false });
+  expect((await loginAs({ phone: "+91 9876543210" }, "9.1.1.1")).user.id).toBe(me.user.id);
+  for (const phone of ["12345", "+14155550100", "5876543210"]) expect((await post("/v1/auth/code", { phone })).statusCode).toBe(400);
+  const add = async (who: Me, to: object) => { const c = (await who.call("POST", "/v1/account/link/code", to)).json(); return who.call("POST", "/v1/account/link", { challengeId: c.challengeId, code: c.devCode }); };
+  expect((await add(me, { email: founder.user.email })).json().code).toBe("taken");
+  expect((await add(me, { email: "phoney@campus.example" })).json().user.isMember).toBe(true);
+  expect((await add(me, { email: "second@campus.example" })).json().code).toBe("already_set");
+  const c = (await me.call("POST", "/v1/account/link/code", { phone: "9876500000" })).json(), other = await login();
+  expect((await other.call("POST", "/v1/account/link", { challengeId: c.challengeId, code: c.devCode })).statusCode).toBe(400);
+  expect((await post("/v1/auth/verify", { challengeId: c.challengeId, code: c.devCode })).statusCode).toBe(400); // a link code can't sign in
+});
+test("an old session must confirm before moving money or changing the account", async () => {
+  const me = await login("campus.example");
+  await brandCall("/v1/orders", { clickId: await click(me), orderId: "CF", amountPaise: 1000_00 }); await mature(); await drain();
+  await pool.query("update sessions set confirmed_at = now() - interval '11 minutes' where user_id = any($1)", [[me.user.id, founder.user.id]]);
+  const pay = () => me.call("POST", "/v1/payouts", { amountPaise: 100_00, upi: "me@bank" }, { "idempotency-key": "confirm-me" });
+  expect((await pay()).json().code).toBe("confirm_identity");
+  expect((await me.call("POST", "/v1/account/link/code", { phone: "9876511111" })).json().code).toBe("confirm_identity");
+  expect((await founder.call("POST", "/v1/studio/secret", {})).json().code).toBe("confirm_identity");
+  const c = (await me.call("POST", "/v1/auth/confirm/code", {})).json(), other = await login();
+  expect((await other.call("POST", "/v1/auth/confirm", { challengeId: c.challengeId, code: c.devCode })).statusCode).toBe(400);
+  expect((await me.call("POST", "/v1/auth/confirm", { challengeId: c.challengeId, code: c.devCode })).statusCode).toBe(200);
+  expect((await pay()).statusCode).toBe(200);
+});
+test("devices can be signed out remotely, idle ones expire, and new sign-ins raise an alert", async () => {
+  const a = await login("mail.example", "devices"), b = await loginAs({ email: "devices@mail.example" }), c = await loginAs({ email: "devices@mail.example" });
+  const list = (await a.call("GET", "/v1/account/security")).json().sessions;
+  expect(list).toHaveLength(3); expect(list[0].current).toBe(true);
+  const other = await login(); await other.call("POST", "/v1/account/sessions/revoke", { id: list[0].id }); // not theirs
+  await a.call("POST", "/v1/account/sessions/revoke", { id: null });
+  expect((await a.call("GET", "/v1/wallet")).statusCode).toBe(200);
+  expect((await b.call("GET", "/v1/wallet")).statusCode).toBe(401); expect((await c.call("GET", "/v1/wallet")).statusCode).toBe(401);
+  while (await deliverInApp());
+  expect((await a.call("GET", "/v1/notifications")).json().items.filter((i: any) => i.title === "New sign-in to your account")).toHaveLength(2);
+  await pool.query("update sessions set seen_at = now() - interval '15 days' where user_id = $1", [a.user.id]);
+  expect((await a.call("GET", "/v1/wallet")).statusCode).toBe(401);
+});
+test("cookies refuse writes from other sites, or from nowhere", async () => {
+  const out = (headers: object) => app.inject({ method: "POST", url: "/v1/auth/logout", payload: {}, cookies: { sid: "x" }, headers: headers as any });
+  expect((await out({ origin: "https://evil.example" })).statusCode).toBe(403);
+  expect((await out({})).statusCode).toBe(403);
+  expect((await out({ origin: "http://localhost:3000" })).statusCode).toBe(200);
+});
+test("an admin with a passkey can't get in with only a code", async () => {
+  const boss = await loginAs({ email: "admin@campus.example" }, "9.2.2.2");
+  expect((await boss.call("GET", "/v1/admin/queue")).statusCode).toBe(200);
+  await pool.query("insert into passkeys (id, user_id, public_key, counter, name) values ('k1', $1, '', 0, 'x')", [boss.user.id]);
+  try {
+    expect((await boss.call("GET", "/v1/admin/queue")).json().code).toBe("passkey_required");
+    expect((await boss.call("POST", "/v1/account/passkeys/options", {})).json().code).toBe("passkey_required");
+    expect((await boss.call("POST", "/v1/account/passkeys/remove", { id: "k1" })).json().code).toBe("passkey_required");
+  } finally { await pool.query("delete from passkeys where id = 'k1'"); }
+});
+test("WhatsApp only messages people who agreed, and STOP works", async () => {
+  await pool.query("update deliveries set status = 'done' where consumer = 'whatsapp'");
+  const yes = await loginAs({ phone: "9000000001" }, "9.3.3.3", { whatsapp: true }), no = await loginAs({ phone: "9000000002" }, "9.3.3.3");
+  const sent: any[] = [], send = async (...a: any[]) => { sent.push(a); return `wamid.${sent.length}`; }, due = () => pool.query("update deliveries set next_at = now() where consumer = 'whatsapp' and status = 'waiting'");
+  for (const [i, p] of [yes, no].entries()) await brandCall("/v1/orders", { clickId: await click(p), orderId: `W${i}`, amountPaise: 1000_00 });
+  await mature(); await drain(); await due(); while (await deliverWhatsapp(send));
+  expect(sent.filter((s) => s[0] !== founder.user.phone).map((s) => [s[0], s[1]])).toEqual([["+919000000001", "cashback.unlocked"]]);
+  const hook = (body: object, secret = "wa-secret") => { const payload = JSON.stringify(body); return app.inject({ method: "POST", url: "/v1/whatsapp/webhook", payload, headers: { "content-type": "application/json", "x-hub-signature-256": `sha256=${createHmac("sha256", secret).update(payload).digest("hex")}` } }); };
+  const value = (v: object) => ({ entry: [{ changes: [{ value: v }] }] });
+  const stop = value({ messages: [{ from: "919000000001", type: "text", text: { body: " stop " } }] });
+  expect((await hook(stop, "forged")).statusCode).toBe(401);
+  await brandCall("/v1/orders", { clickId: await click(yes), orderId: "W9", amountPaise: 1000_00 }); await mature(); await drain();
+  expect((await hook(stop)).statusCode).toBe(200);
+  await due(); while (await deliverWhatsapp(send));
+  expect(sent).toHaveLength(1); // the queued message was dropped too
+  await hook(value({ statuses: [{ id: "wamid.1", status: "failed", errors: [{ title: "Not on WhatsApp" }] }] }));
+  expect((await q(pool, "select status, last_error from deliveries where external_id = 'wamid.1'"))[0]).toEqual({ status: "dead", last_error: "Not on WhatsApp" });
+  expect((await app.inject("/v1/whatsapp/webhook?hub.mode=subscribe&hub.verify_token=wa-verify&hub.challenge=42")).body).toBe("42");
+  expect((await app.inject("/v1/whatsapp/webhook?hub.mode=subscribe&hub.verify_token=nope&hub.challenge=42")).statusCode).toBe(403);
 });
 test("the feed pages, filters, searches and carries no private fields", async () => {
   const all = (await app.inject("/v1/offers")).json();

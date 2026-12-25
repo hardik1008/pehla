@@ -13,9 +13,9 @@ async function open(width, height, colorScheme = "light") {
     if (dir) { await page.waitForTimeout(350); await page.screenshot({ path: `${dir}/${name}.png`, fullPage: full }); }
   };
   const login = async (email) => {
-    await page.getByLabel("Email", { exact: true }).fill(email); await page.getByRole("button", { name: "Email me a code" }).click();
+    await page.getByRole("button", { name: "Email", exact: true }).click(); await page.getByLabel("Email", { exact: true }).fill(email); await page.getByRole("button", { name: "Email me a code" }).click();
     const code = (await page.getByText("Development only").textContent()).match(/\d{6}/)[0];
-    await page.getByLabel("Code").fill(code); await page.locator("form .btn").click();
+    await page.getByLabel("Code").fill(code); await page.locator("form .btn").first().click();
   };
   return { page, shot, login };
 }

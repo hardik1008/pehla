@@ -1,8 +1,11 @@
-import type { AdminQueue, Brand, Drops, MyDrops, Notifications, Offer, Page, Studio, User, Wallet } from "./types";
+import type { AdminQueue, Brand, Drops, MyDrops, Notifications, Offer, Page, PushSettings, PushTopic, Security, Studio, User, Wallet } from "./types";
 
 export class ApiError extends Error {
   constructor(public status: number, public code: string, message: string) { super(message); }
 }
+export type Identifier = { email: string } | { phone: string };
+export type CodeSent = { challengeId: string; devCode?: string };
+type PasskeyStart = { challengeId: string; options: any };
 type Options = { baseUrl: string; headers?: () => Record<string, string> | Promise<Record<string, string>>; fetch?: typeof fetch };
 
 export function createClient({ baseUrl, headers, fetch: f = fetch }: Options) {
@@ -22,10 +25,23 @@ export function createClient({ baseUrl, headers, fetch: f = fetch }: Options) {
     return parts.length ? `?${parts.join("&")}` : "";
   };
   return {
-    requestCode: (email: string) => call<{ ok: true; devCode?: string }>("POST", "/v1/auth/code", { email }),
-    verifyCode: (email: string, code: string) => call<{ user: User; token?: string }>("POST", "/v1/auth/verify", { email, code }),
+    requestCode: (to: Identifier) => call<CodeSent>("POST", "/v1/auth/code", to),
+    verifyCode: (challengeId: string, code: string, whatsapp = false) => call<{ user: User; token?: string }>("POST", "/v1/auth/verify", { challengeId, code, whatsapp }),
     logout: () => call("POST", "/v1/auth/logout", {}),
-    me: () => call<{ user: User | null }>("GET", "/v1/me"),
+    me: () => call<{ user: User | null; phoneLogin: boolean }>("GET", "/v1/me"),
+    passkeyOptions: () => call<PasskeyStart>("POST", "/v1/auth/passkey/options", {}),
+    passkeyLogin: (challengeId: string, response: unknown) => call<{ user: User }>("POST", "/v1/auth/passkey", { challengeId, response }),
+    confirmCode: () => call<CodeSent & { sentTo: string }>("POST", "/v1/auth/confirm/code", {}),
+    confirm: (challengeId: string, code: string) => call("POST", "/v1/auth/confirm", { challengeId, code }),
+    confirmPasskey: (challengeId: string, response: unknown) => call("POST", "/v1/auth/confirm/passkey", { challengeId, response }),
+    linkCode: (to: Identifier) => call<CodeSent>("POST", "/v1/account/link/code", to),
+    link: (challengeId: string, code: string, whatsapp = false) => call<{ user: User }>("POST", "/v1/account/link", { challengeId, code, whatsapp }),
+    setWhatsapp: (on: boolean) => call("POST", "/v1/account/whatsapp", { on }),
+    security: () => call<Security>("GET", "/v1/account/security"),
+    passkeyAddOptions: () => call<PasskeyStart>("POST", "/v1/account/passkeys/options", {}),
+    addPasskey: (challengeId: string, response: unknown) => call("POST", "/v1/account/passkeys", { challengeId, response }),
+    removePasskey: (id: string) => call("POST", "/v1/account/passkeys/remove", { id }),
+    revokeSession: (id: string | null) => call("POST", "/v1/account/sessions/revoke", { id }),
     offers: (p: { q?: string; category?: string; cursor?: string } = {}) => call<Page<Offer>>("GET", `/v1/offers${qs(p)}`),
     brand: (slug: string) => call<{ brand: Brand; offers: Offer[] }>("GET", `/v1/brands/${encodeURIComponent(slug)}`),
     click: (offerId: string, ref?: string) => call<{ url: string }>("POST", "/v1/clicks", { offerId, ref }),
@@ -35,6 +51,11 @@ export function createClient({ baseUrl, headers, fetch: f = fetch }: Options) {
     remindDrop: (id: string, on: boolean) => call("POST", `/v1/drops/${id}/remind`, { on }),
     notifications: () => call<Notifications>("GET", "/v1/notifications"),
     readNotifications: () => call("POST", "/v1/notifications/read", {}),
+    push: () => call<PushSettings>("GET", "/v1/push"),
+    addDevice: (d: { kind: "web"; token: string; keys: { p256dh: string; auth: string } } | { kind: "expo"; token: string }) => call("POST", "/v1/push/devices", d),
+    removeDevice: (token: string) => call("POST", "/v1/push/devices/remove", { token }),
+    setPushTopic: (topic: PushTopic, on: boolean) => call("POST", "/v1/push/topics", { topic, on }),
+    testPush: () => call("POST", "/v1/push/test", {}),
     createDrop: (d: unknown) => call<{ id: string }>("POST", "/v1/studio/drops", d),
     adminDrop: (id: string, status: string) => call("POST", `/v1/admin/drops/${id}/status`, { status }),
     wallet: () => call<Wallet>("GET", "/v1/wallet"),

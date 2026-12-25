@@ -1,13 +1,14 @@
 "use client";
 import { inr, pct, type Studio } from "@pehla/shared";
 import { useCallback, useEffect, useState } from "react";
+import { useConfirm } from "@/components/confirm";
 import { useRequireUser } from "@/components/user";
 import { api } from "@/lib/api";
 import { DailyBars } from "./bars";
 import { BrandForm, DropForm, OfferForm } from "./forms";
 const STATUS = { review: "In review", live: "Live", paused: "Paused", rejected: "Not approved" };
 export default function StudioPage() {
-  const user = useRequireUser(), [s, setS] = useState<Studio>(), [error, setError] = useState(""), [adding, setAdding] = useState(false), [dropping, setDropping] = useState(false), [secret, setSecret] = useState<{ brandId: string; secret: string }>();
+  const guard = useConfirm(), user = useRequireUser(), [s, setS] = useState<Studio>(), [error, setError] = useState(""), [adding, setAdding] = useState(false), [dropping, setDropping] = useState(false), [secret, setSecret] = useState<{ brandId: string; secret: string }>();
   const load = useCallback(() => api.studio().then(setS, (e) => setError(e.message)), []);
   useEffect(() => { if (user) load(); }, [user, load]);
   const run = (p: Promise<unknown>) => { setError(""); return p.then(load, (e) => setError(e.message)); };
@@ -40,5 +41,5 @@ await fetch("https://YOUR-PEHLA-API/v1/orders", { method: "POST", body, headers:
   "x-pehla-signature": createHmac("sha256", process.env.PEHLA_SECRET)
     .update(ts + "." + body).digest("hex"),
 }});`}</pre>
-      {secret ? <p className="note">Your secret, shown once: <code>{secret.secret}</code></p> : <button className="btn" onClick={() => { if (confirm("Create a new secret? Any existing one stops working right away.")) api.rotateSecret().then(setSecret, (e) => setError(e.message)); }}>Create a secret</button>}</section></>;
+      {secret ? <p className="note">Your secret, shown once: <code>{secret.secret}</code></p> : <button className="btn" onClick={() => { if (confirm("Create a new secret? Any existing one stops working right away.")) guard(api.rotateSecret).then(setSecret, (e) => setError(e.message)); }}>Create a secret</button>}</section></>;
 }

@@ -3,6 +3,7 @@ import "@fontsource-variable/figtree";
 import "./globals.css";
 import type { Metadata, Viewport } from "next";
 import Link from "next/link";
+import { ConfirmProvider } from "@/components/confirm";
 import { Header } from "@/components/header";
 import { UserProvider } from "@/components/user";
 export const metadata: Metadata = {
@@ -12,6 +13,6 @@ export const metadata: Metadata = {
 };
 export const viewport: Viewport = { themeColor: "#ffc21a", viewportFit: "cover" };
 export default function Layout({ children }: { children: React.ReactNode }) {
-  return <html lang="en-IN"><body><a className="skip" href="#main">Skip to content</a><UserProvider><Header /><main id="main">{children}</main></UserProvider>
-    <footer className="band foot"><span className="wordmark">Pehla</span><p>The first customers for startups built on campus.</p><nav aria-label="Footer"><Link href="/">Discover</Link><Link href="/studio">For founders</Link><Link href="/wallet">Wallet</Link></nav></footer></body></html>;
+  return <html lang="en-IN"><body><a className="skip" href="#main">Skip to content</a><UserProvider><Header /><main id="main"><ConfirmProvider>{children}</ConfirmProvider></main></UserProvider>
+    <footer className="band foot"><span className="wordmark">Pehla</span><p>The first customers for startups built on campus.</p><nav aria-label="Footer"><Link href="/">Discover</Link><Link href="/studio">For founders</Link><Link href="/wallet">Wallet</Link><Link href="/account">Your account</Link></nav></footer></body></html>;
 }

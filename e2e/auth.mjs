@@ -1,0 +1,21 @@
+// Signs up by phone, adds a real passkey (virtual fingerprint reader), confirms a change with it, signs out and back in with it.
+import { createRequire } from "node:module"; import { execFileSync } from "node:child_process";
+const { chromium } = createRequire(import.meta.url)("playwright");
+const base = process.env.BASE_URL ?? "http://localhost:3000", dir = process.argv[2], errors = [], db = process.env.DATABASE_URL ?? "postgres://postgres@localhost:5432/pehla";
+const sql = (q) => execFileSync("psql", [db, "-Atc", q]).toString().trim();
+const browser = await chromium.launch({ channel: "chromium" }), ctx = await browser.newContext({ viewport: { width: 1280, height: 860 } }), page = await ctx.newPage(); page.setDefaultTimeout(8000);
+page.on("pageerror", (e) => errors.push(e.message)); page.on("console", (m) => m.type() === "error" && !/403/.test(m.text()) && errors.push(m.text())); page.on("dialog", (d) => d.accept());
+const cdp = await ctx.newCDPSession(page); await cdp.send("WebAuthn.enable"); await cdp.send("WebAuthn.addVirtualAuthenticator", { options: { protocol: "ctap2", transport: "internal", hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true } });
+const shot = async (n, w = 1280) => { if (!dir) return; await page.setViewportSize({ width: w, height: 860 }); await page.waitForTimeout(350); if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) errors.push(`${n} scrolls sideways`); await page.screenshot({ path: `${dir}/${n}.png` }); await page.setViewportSize({ width: 1280, height: 860 }); };
+const fillCode = async () => page.getByLabel("Code").fill((await page.getByText("Development only").textContent()).match(/\d{6}/)[0]);
+const phone = `9${String(Date.now()).slice(-9)}`, stale = () => sql(`update sessions set confirmed_at = 'epoch' where user_id = (select id from users where phone = '+91${phone}')`);
+await page.goto(`${base}/login?next=/account`); await page.getByLabel("Mobile number").fill(phone); await page.getByRole("checkbox").check(); await shot("auth-login"); await shot("m-auth-login", 390);
+await page.getByRole("button", { name: "Send code on WhatsApp" }).click(); await fillCode(); await page.locator("form .btn").first().click(); await page.waitForURL("**/account");
+if (!(await page.getByRole("switch", { name: /WhatsApp updates/ }).isChecked())) errors.push("WhatsApp consent was not kept");
+stale(); await page.getByRole("button", { name: "Add a passkey" }).click(); await page.getByText("Confirm it’s you").waitFor(); await shot("auth-confirm"); await page.getByRole("button", { name: "Send me a code" }).click(); await fillCode(); await page.getByRole("button", { name: "Confirm" }).click();
+await page.getByText("Passkey added").waitFor(); await shot("auth-account"); await shot("m-auth-account", 390);
+stale(); await page.getByRole("button", { name: "Add", exact: true }).click(); await page.getByLabel("Email address").fill(`p${phone}@campus.example`); await page.getByRole("button", { name: "Send code" }).click(); await page.getByRole("button", { name: "Use your passkey" }).click();
+await fillCode(); await page.getByRole("button", { name: "Add it" }).click(); await page.getByText(`p${phone}@campus.example`).waitFor();
+await page.getByRole("button", { name: "Sign out", exact: true }).click(); await page.waitForURL("**/login**"); await page.getByRole("button", { name: "Use a passkey" }).click(); await page.waitForURL("**/account"); await page.getByText("last used").waitFor();
+if (sql(`select bool_and(s.passkey) from sessions s join users u on u.id = s.user_id where u.phone = '+91${phone}'`) !== "t") errors.push("session was not marked as a passkey session");
+await browser.close(); console.log(errors.length ? errors.join("\n") : "Sign-in test passed: phone, consent, passkey, confirm, link and passkey sign-in."); process.exit(errors.length ? 1 : 0);
