@@ -13,6 +13,8 @@ Amounts are integer paise and rates are integer basis points. Every movement is 
 | Order returned in time | pending | brand funds |
 | Withdrawal requested | available | payout clearing |
 | Withdrawal paid / failed | payout clearing | external / available |
+| Sponsored place bought | brand funds | platform revenue |
+| Top-up refunded or disputed | brand funds | external |
 
 ## Decisions
 - **Exactly once.** Orders are unique per brand and order id, journals per reference, withdrawals per idempotency key. Retries and parallel copies change nothing.
@@ -29,6 +31,8 @@ Amounts are integer paise and rates are integer basis points. Every movement is 
 - **Partner stores run on credit.** Networks pay weeks later, so a partner may go below zero up to a limit. Its cashback unlocks only once its balance is back above zero.
 - **Admin is a separate app** on its own address. The API accepts browser changes to admin routes only from there, the shop doesn't forward them, and in production an admin needs a passkey.
 - **Deleting an account** removes who the person is and keeps the money records the law requires.
+- **Real payments** ([setup](PAYMENTS.md)). A withdrawal is counted as tried before it is sent, and repeats carry the same key, so a crash can't pay twice. Razorpay's messages may repeat or arrive out of order, so each one is judged against our own record. If one never comes, we ask.
+- **Problems reach a person.** Failed jobs, late money and wrong books become alerts, one per problem, emailed once a day until solved.
 - **Worker** runs inside each API process. `for update skip locked` lets several run at once.
 - **Feed** is identical for everyone, cached for 15 seconds, and paged by cursor.
 
@@ -36,4 +40,4 @@ Amounts are integer paise and rates are integer basis points. Every movement is 
 Do these when measurements call for it, in this order: set `REDIS_URL` once there are several API instances; put a CDN in front of the feed; add a read replica for studio analytics; partition `clicks` by month; roll up daily stats; move the worker to its own process.
 
 ## Not built yet
-Payment gateway top-ups, automatic UPI payouts, KYC and tax handling, passkeys in the mobile app, and fraud scoring. The prompt pack covers each one. Holding and paying out user money in India carries legal duties, so get advice before real money flows.
+Tax deduction, identity checks and passkeys in the mobile app. The first two depend on [advice](PAYMENTS.md).

@@ -35,10 +35,11 @@ node e2e/smoke.mjs     # shopper and founder pages
 node e2e/onboard.mjs   # a new startup from sign-up to refund, plus the admin app
 node e2e/auth.mjs      # phone codes and passkeys
 node e2e/push.mjs      # browser notifications
+node e2e/money.mjs     # top-ups, sponsored places and withdrawals, see docs/PAYMENTS.md
 (cd apps/mobile && npx expo export -p web --output-dir ../../.mobile-preview) && node e2e/mobile.mjs
 ```
 
 ## Put it online
-Three containers: `apps/api/Dockerfile`, `apps/web/Dockerfile` and `apps/admin/Dockerfile`, each built from the repository root. The admin app must sit under the shop's name (`example.com` and `admin.example.com`), because passkeys are tied to it. Admins can't open it without a passkey in production. Consider also limiting it to your office network or VPN.
+`./deploy/start.sh` runs everything on one server and prints what is still missing for a public launch. Read [putting it online](docs/DEPLOY.md), [real money](docs/PAYMENTS.md) and [app stores](docs/APP-STORES.md).
 
-See [architecture](docs/ARCHITECTURE.md), [store integration](docs/INTEGRATION.md), [push setup](docs/PUSH.md), [WhatsApp setup](docs/WHATSAPP.md), [comparison with CashKaro](docs/COMPARISON.md) and the [prompt pack](docs/PROMPTS.md).
+Also see [architecture](docs/ARCHITECTURE.md), [store integration](docs/INTEGRATION.md), [push setup](docs/PUSH.md), [WhatsApp setup](docs/WHATSAPP.md), [comparison with CashKaro](docs/COMPARISON.md) and the [prompt pack](docs/PROMPTS.md).

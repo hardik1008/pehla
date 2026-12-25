@@ -1,4 +1,4 @@
-# Certificates are fetched and renewed by themselves. deploy/start.sh writes tls.caddy.
+# Certificates are fetched and renewed by themselves. deploy/start.sh writes caddy/tls.caddy.
 {$DOMAIN} {
 	import tls.caddy*
 	encode zstd gzip

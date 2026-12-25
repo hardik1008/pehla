@@ -11,5 +11,5 @@ expo-env.d.ts
 
 # Production settings, certificates and backups
 deploy/.env
-deploy/tls.caddy
+deploy/caddy/tls.caddy
 deploy/backups/

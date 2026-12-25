@@ -27,3 +27,16 @@ jobs:
           node dist/server.js & 
           for i in $(seq 20); do curl -sf localhost:4000/readyz && exit 0; sleep 0.5; done; exit 1
       - run: pnpm --filter @pehla/mobile exec expo export --platform all --output-dir /tmp/mobile
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: It starts from nothing, backs up and restores
+        run: |
+          ./deploy/start.sh
+          sed -i -e 's/^DOMAIN=.*/DOMAIN=pehla.localhost/' -e '$ a TLS=internal' deploy/.env
+          ./deploy/start.sh
+          curl -fsk --retry 10 --retry-all-errors --resolve pehla.localhost:443:127.0.0.1 https://pehla.localhost/api/readyz
+          sudo chmod -R a+rX deploy/backups
+          ./deploy/restore.sh "$(ls -t deploy/backups/*.dump | head -1)" | tee /tmp/restore.txt
+          grep -q 'books: balanced' /tmp/restore.txt
