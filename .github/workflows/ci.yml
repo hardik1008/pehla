@@ -40,3 +40,24 @@ jobs:
           sudo chmod -R a+rX deploy/backups
           ./deploy/restore.sh "$(ls -t deploy/backups/*.dump | head -1)" | tee /tmp/restore.txt
           grep -q 'books: balanced' /tmp/restore.txt
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: my pehla }
+      - name: A double-click on Windows starts everything
+        shell: pwsh
+        working-directory: my pehla
+        run: |
+          $p = Start-Process cmd -ArgumentList '/c','start-windows.bat' -RedirectStandardOutput ../out.txt -RedirectStandardError ../err.txt -PassThru -NoNewWindow
+          for ($i = 0; $i -lt 110; $i++) { Start-Sleep 10; if ($p.HasExited -or (Select-String -Quiet 'Pehla is running' ../out.txt)) { break } }
+          Get-Content ../out.txt -Tail 60; Get-Content ../err.txt -Tail 40
+          if ($p.HasExited) { exit 1 }
+          $page = (Invoke-WebRequest http://localhost:3000).Content; if ($page -notmatch 'Tapri Labs') { throw 'no sample startups in the shop' }
+          $api = Invoke-RestMethod http://localhost:3000/api/v1/campuses; if ($api.campuses.Count -ne 2) { throw 'the shop cannot reach the server' }
+          if ((Invoke-WebRequest http://localhost:3001).StatusCode -ne 200) { throw 'no admin app' }
+          npm install --silent --no-save --prefix ../pw playwright; npx --prefix ../pw playwright install chromium
+          $env:NODE_PATH = (Resolve-Path ../pw/node_modules).Path
+          node e2e/smoke.mjs; if ($LASTEXITCODE) { exit 1 }
+          taskkill /pid $p.Id /t /f | Out-Null; exit 0

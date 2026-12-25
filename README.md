@@ -12,6 +12,11 @@ Cashback marketplace for campus startups. Shoppers buy from student-built brands
 | `packages/web-ui` | Styles, sign-in and forms shared by the two websites |
 
 ## Run it
+**Windows, the easy way:** double-click `start-windows.bat`. It needs nothing installed. The first start takes several minutes.
+
+**Mac or Linux, or Windows with Node:** `pnpm install`, then `pnpm local`. It brings its own database, keeps your data in `.local`, and opens the shop. Add `--fresh` to start again with sample data.
+
+### By hand
 Needs Node 22, pnpm 10 and PostgreSQL 15 or newer (`docker compose up -d` starts one).
 
 ```sh
