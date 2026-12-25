@@ -1,19 +1,20 @@
 import type { FastifyInstance } from "fastify";
-import { CATEGORIES, type Offer, type Page } from "@pehla/shared";
+import { CATEGORIES, type Offer, type Page, type Traction } from "@pehla/shared";
 import { z } from "zod";
 import { pool, q } from "../db";
+import { brandCard } from "../cards";
 import { listDrops } from "../drops";
 import { OFFER_IS_OPEN } from "../rewards";
 import { bad, notFound } from "../errors";
 
 export const categoryId = z.enum(CATEGORIES.map((c) => c.id) as [string, ...string[]]);
 const LIVE = OFFER_IS_OPEN;
-const FROM = `from offers o join brands b on b.id = o.brand_id join accounts a on a.kind = 'brand_funds' and a.owner_id = b.id`;
-const COLS = `o.*, b.slug, b.name, b.tagline, b.category, b.palette`;
+const FROM = `from offers o join brands b on b.id = o.brand_id left join accounts a on a.kind = 'brand_funds' and a.owner_id = b.id`;
+const COLS = `o.*, b.slug, b.name, b.tagline, b.category, b.palette, b.photos, b.customers, b.rating_sum, b.rating_count, b.kind`;
 const toOffer = (r: any): Offer => ({
   id: r.id, title: r.title, details: r.details, publicBps: r.public_bps, memberBps: r.member_bps, sharerBps: r.sharer_bps,
   orderCapPaise: r.order_cap_paise, holdDays: r.hold_days, endsAt: r.ends_at, coupon: r.coupon,
-  brand: { slug: r.slug, name: r.name, tagline: r.tagline, category: r.category, palette: r.palette },
+  brand: brandCard(r),
 });
 
 // The feed is the same for everyone, so a short shared cache absorbs traffic spikes. Bounded so odd searches can't fill memory.
@@ -35,18 +36,19 @@ function readCursor(s: string) {
 
 export async function publicRoutes(app: FastifyInstance) {
   app.get("/v1/offers", async (req, reply) => {
-    const p = z.object({ q: z.string().trim().max(60).optional(), category: categoryId.optional(), cursor: z.string().max(200).optional() }).parse(req.query);
+    const p = z.object({ q: z.string().trim().max(60).optional(), category: categoryId.optional(), cursor: z.string().max(200).optional(), sort: z.enum(["popular", "new", "rate"]).default("popular") }).parse(req.query);
     reply.header("cache-control", "public, max-age=15, stale-while-revalidate=60");
-    return cached(JSON.stringify([p.q?.toLowerCase(), p.category, p.cursor]), async () => {
+    return cached(JSON.stringify([p.q?.toLowerCase(), p.category, p.cursor, p.sort]), async () => {
       const [score, id] = p.cursor ? readCursor(p.cursor) : [null, null];
       const like = p.q ? `%${p.q.replace(/[\\%_]/g, "\\$&")}%` : null;
-      const rows = await q(pool, `select ${COLS} ${FROM} where ${LIVE}
+      const by = { popular: "o.score", new: "extract(epoch from o.created_at)::bigint", rate: "o.public_bps" }[p.sort];
+      const rows = await q(pool, `select ${COLS}, ${by} as rank ${FROM} where ${LIVE}
         and ($1::text is null or b.category = $1)
         and ($2::text is null or (b.name || ' ' || b.tagline) ilike $2 or o.title ilike $2)
-        and ($3::int is null or (o.score, o.id) < ($3::int, $4::uuid))
-        order by o.score desc, o.id desc limit 25`, [p.category ?? null, like, score, id]);
+        and ($3::bigint is null or (${by}, o.id) < ($3::bigint, $4::uuid))
+        order by ${by} desc, o.id desc limit 25`, [p.category ?? null, like, score, id]);
       const items = rows.slice(0, 24), last = items.at(-1);
-      return { items: items.map(toOffer), next: rows.length > 24 ? Buffer.from(JSON.stringify([last.score, last.id])).toString("base64url") : null };
+      return { items: items.map(toOffer), next: rows.length > 24 ? Buffer.from(JSON.stringify([last.rank, last.id])).toString("base64url") : null };
     });
   });
   // Every open page polls this, so one query a second serves any number of viewers.
@@ -64,8 +66,36 @@ export async function publicRoutes(app: FastifyInstance) {
     const { slug } = z.object({ slug: z.string().max(80) }).parse(req.params);
     const [b] = await q(pool, "select * from brands where slug = $1 and status = 'approved'", [slug]);
     if (!b) throw notFound("We couldn't find that startup.");
-    const offers = await q(pool, `select ${COLS} ${FROM} where ${LIVE} and b.id = $1 order by o.member_bps desc`, [b.id]);
+    const [offers, reviews] = await Promise.all([
+      q(pool, `select ${COLS} ${FROM} where ${LIVE} and b.id = $1 order by o.member_bps desc`, [b.id]),
+      q(pool, `select r.id, r.rating, r.body, r.reply, r.created_at "createdAt", c.number from reviews r join customers c on c.brand_id = r.brand_id and c.user_id = r.user_id where r.brand_id = $1 and not r.hidden order by r.created_at desc limit 20`, [b.id])]);
     reply.header("cache-control", "public, max-age=15, stale-while-revalidate=60");
-    return { brand: { id: b.id, slug: b.slug, name: b.name, tagline: b.tagline, story: b.story, category: b.category, palette: b.palette, websiteUrl: b.website_url }, offers: offers.map(toOffer) };
+    return { brand: { id: b.id, ...brandCard(b), story: b.story, websiteUrl: b.website_url, photos: b.photos, traction: b.show_traction }, offers: offers.map(toOffer), reviews };
   });
+  // The page a founder can hand to an investor. Every number comes from orders we handled, not from the founder.
+  app.get("/v1/brands/:slug/traction", async (req, reply): Promise<Traction> => {
+    const { slug } = z.object({ slug: z.string().max(80) }).parse(req.params);
+    const [b] = await q(pool, "select * from brands where slug = $1 and status = 'approved' and show_traction", [slug]);
+    if (!b) throw notFound("This startup hasn’t shared its numbers.");
+    reply.header("cache-control", "public, max-age=60");
+    return { brand: brandCard(b), ...(await traction(b.id)) };
+  });
+  app.get("/v1/images/:id", { config: { rateLimit: false } }, async (req, reply) => {
+    const { id } = z.object({ id: z.string().regex(/^[0-9a-f]{32}$/) }).parse(req.params), small = (req.query as any).w === "480";
+    const [i] = await q(pool, `select ${small ? "small" : "large"} as data from images where id = $1`, [id]);
+    if (!i) throw notFound();
+    // Named by its contents, so it can be cached forever.
+    return reply.header("cache-control", "public, max-age=31536000, immutable").header("cross-origin-resource-policy", "cross-origin").type("image/webp").send(i.data);
+  });
+}
+export async function traction(brandId: string): Promise<Omit<Traction, "brand">> {
+  const [[t], months] = await Promise.all([
+    q(pool, `select count(*) orders, coalesce(sum(amount_paise - refunded_paise),0)::bigint "salesPaise", count(distinct user_id) buyers, min(created_at) since,
+        count(*) filter (where source not in ('manual','missing')) automatic,
+        (select count(*) from (select 1 from conversions where brand_id = $1 and status <> 'reversed' and user_id is not null group by user_id having count(*) > 1) x) repeat
+      from conversions where brand_id = $1 and status <> 'reversed'`, [brandId]),
+    q(pool, `select to_char(m, 'YYYY-MM') "month", (select count(*) from conversions v where v.brand_id = $1 and v.status <> 'reversed' and date_trunc('month', v.created_at at time zone 'Asia/Kolkata') = m) orders,
+        (select count(*) from customers c where c.brand_id = $1 and date_trunc('month', c.created_at at time zone 'Asia/Kolkata') = m) "newCustomers"
+      from generate_series(date_trunc('month', now() at time zone 'Asia/Kolkata') - interval '5 months', date_trunc('month', now() at time zone 'Asia/Kolkata'), interval '1 month') m order by m`, [brandId])]);
+  return { orders: t.orders, salesPaise: t.salesPaise, buyers: t.buyers, repeatBuyers: t.repeat, since: t.since, automatic: t.automatic, months };
 }

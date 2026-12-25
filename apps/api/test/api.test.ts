@@ -40,7 +40,8 @@ beforeEach(async () => {
   founder = await login("campus.example");
   brandId = (await founder.call("POST", "/v1/studio/brand", { name: `Brand ${n}`, tagline: "A fine thing", category: "food", palette: 1, websiteUrl: "https://b.example" })).json().id;
   offerId = (await founder.call("POST", "/v1/studio/offers", { title: "Cashback on all", landingUrl: "https://b.example/shop?x=1", publicBps: 1000, memberBps: 2000, sharerBps: 500, orderCapPaise: 1000_00, holdDays: 7, budgetPaise: 5000_00 })).json().id;
-  secret = (await founder.call("POST", "/v1/studio/secret", {})).json().secret;
+  secret = (await founder.call("POST", "/v1/studio/connect", { method: "api" })).json().secret;
+  await pool.query("update connections set status = 'live', certified_at = now() where brand_id = $1", [brandId]); // certifying is tested on its own
   await admin.call("POST", `/v1/admin/brands/${brandId}/status`, { status: "approved" });
   await admin.call("POST", `/v1/admin/offers/${offerId}/status`, { status: "live" });
   await admin.call("POST", `/v1/admin/brands/${brandId}/funds`, { amountPaise: 1000_00, reference: `UTR-${brandId}` });
@@ -391,7 +392,7 @@ test("an old session must confirm before moving money or changing the account", 
   const pay = () => me.call("POST", "/v1/payouts", { amountPaise: 100_00, upi: "me@bank" }, { "idempotency-key": "confirm-me" });
   expect((await pay()).json().code).toBe("confirm_identity");
   expect((await me.call("POST", "/v1/account/link/code", { phone: "9876511111" })).json().code).toBe("confirm_identity");
-  expect((await founder.call("POST", "/v1/studio/secret", {})).json().code).toBe("confirm_identity");
+  expect((await founder.call("POST", "/v1/studio/connect", { method: "api" })).json().code).toBe("confirm_identity");
   const c = (await me.call("POST", "/v1/auth/confirm/code", {})).json(), other = await login();
   expect((await other.call("POST", "/v1/auth/confirm", { challengeId: c.challengeId, code: c.devCode })).statusCode).toBe(400);
   expect((await me.call("POST", "/v1/auth/confirm", { challengeId: c.challengeId, code: c.devCode })).statusCode).toBe(200);

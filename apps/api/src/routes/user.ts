@@ -20,7 +20,7 @@ const perPerson = (max: number) => ({ config: { rateLimit: { max, timeWindow: "1
 export async function userRoutes(app: FastifyInstance) {
   app.post("/v1/clicks", perPerson(60), async (req) => {
     const b = z.object({ offerId: uuid, ref }).parse(req.body);
-    return { url: await createClick(b.offerId, await currentUser(req), b.ref) };
+    return createClick(b.offerId, await currentUser(req), b.ref);
   });
 
   const Id = z.object({ id: uuid });
@@ -91,16 +91,17 @@ export async function userRoutes(app: FastifyInstance) {
 
   app.get("/v1/wallet", async (req): Promise<Wallet> => {
     const u = await requireUser(req);
-    const [pendingPaise, availablePaise, conversions, payouts] = await Promise.all([
+    const [pendingPaise, availablePaise, conversions, payouts, [e]] = await Promise.all([
       balance(pool, "user_pending", u.id), balance(pool, "user_available", u.id),
-      q(pool, `select v.id, b.name as "brandName", b.slug as "brandSlug", v.amount_paise as "amountPaise", v.status, v.confirm_at as "confirmAt", v.created_at as "createdAt",
+      q(pool, `select v.id, b.name as "brandName", b.slug as "brandSlug", v.amount_paise as "amountPaise", v.status, v.confirm_at as "confirmAt", v.created_at as "createdAt", k.created_at as "clickedAt", v.refunded_paise as "refundedPaise", v.external_id as "orderRef",
           case when v.user_id = $1 then v.cashback_paise else v.sharer_paise end as "rewardPaise", case when v.user_id = $1 then 'buyer' else 'sharer' end as role
-        from conversions v join brands b on b.id = v.brand_id where v.user_id = $1 or v.sharer_id = $1 order by v.created_at desc limit 50`, [u.id]),
+        from conversions v join brands b on b.id = v.brand_id join clicks k on k.id = v.click_id where v.user_id = $1 or v.sharer_id = $1 order by v.created_at desc limit 50`, [u.id]),
       q(pool, `select id, amount_paise as "amountPaise", upi, status, created_at as "createdAt" from payouts where user_id = $1 order by created_at desc limit 20`, [u.id]),
+      q(pool, `select (select coalesce(sum(cashback_paise),0) from conversions where user_id = $1 and status = 'confirmed')::bigint + (select coalesce(sum(sharer_paise),0) from conversions where sharer_id = $1 and status = 'confirmed')::bigint as n`, [u.id]),
     ]);
     // A friend's order amount is their business, not the sharer's.
-    for (const v of conversions) if (v.role === "sharer") v.amountPaise = 0;
-    return { pendingPaise, availablePaise, minPayoutPaise: config.minPayoutPaise, conversions, payouts };
+    for (const v of conversions) if (v.role === "sharer") { v.amountPaise = 0; v.refundedPaise = 0; v.orderRef = ""; }
+    return { pendingPaise, availablePaise, earnedPaise: e.n, minPayoutPaise: config.minPayoutPaise, conversions, payouts };
   });
   app.post("/v1/payouts", perPerson(10), async (req) => {
     const { user: u } = await requireConfirmed(req);

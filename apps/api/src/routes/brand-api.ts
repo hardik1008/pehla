@@ -3,7 +3,7 @@ import { z } from "zod";
 import { same, signBody, unseal } from "../crypto";
 import { pool, q } from "../db";
 import { HttpError } from "../errors";
-import { recordOrder, reverseOrder } from "../rewards";
+import { ingest, receive } from "../connect/engine";
 
 /** Server-to-server API that startups call when an order is placed or cancelled. See docs/INTEGRATION.md. */
 export async function brandApiRoutes(app: FastifyInstance) {
@@ -24,11 +24,31 @@ export async function brandApiRoutes(app: FastifyInstance) {
   const orderId = z.string().min(1).max(100);
   app.post("/v1/orders", async (req, reply) => {
     const { brandId, json } = await verify(req);
-    const r = await recordOrder(brandId, z.object({ clickId: z.uuid(), orderId, amountPaise: z.number().int().positive().max(1e10) }).parse(json));
+    const b = z.object({ clickId: z.uuid(), orderId, amountPaise: z.number().int().positive().max(1e10) }).parse(json);
+    const r = await ingest(brandId, "api", { type: "order", click: b.clickId.toLowerCase(), orderId: b.orderId, amountPaise: b.amountPaise });
     return reply.code(r.duplicate ? 200 : 201).send(r);
   });
   app.post("/v1/orders/reverse", async (req) => {
     const { brandId, json } = await verify(req);
-    return reverseOrder(brandId, z.object({ orderId }).parse(json).orderId);
+    return ingest(brandId, "api", { type: "cancel", orderId: z.object({ orderId }).parse(json).orderId });
   });
+  app.post("/v1/orders/refund", async (req) => {
+    const { brandId, json } = await verify(req);
+    return ingest(brandId, "api", { type: "refund", ...z.object({ orderId, refundId: orderId, amountPaise: z.number().int().positive().max(1e10) }).parse(json) });
+  });
+  // Shopify and WooCommerce webhooks.
+  const Id = z.object({ id: z.uuid() });
+  app.addContentTypeParser("application/x-www-form-urlencoded", { parseAs: "string" }, (_r, body, done) => done(null, body));
+  app.post("/v1/hooks/:id", { bodyLimit: 2 * 1024 * 1024 }, async (req) => {
+    const { id } = Id.parse(req.params), raw = typeof req.body === "string" ? req.body : "";
+    // WooCommerce sends this unsigned when the webhook is saved, to see that something answers.
+    if (/^webhook_id=\d+$/.test(raw)) return { ok: true };
+    return { status: (await receive(id, ["shopify", "woocommerce"], { headers: req.headers, raw, query: {} })).status };
+  });
+  // Affiliate networks call an address, by GET or POST, with everything in it.
+  app.route({ method: ["GET", "POST"], url: "/v1/postback/:id", logLevel: "silent", handler: async (req) => {
+    const body = typeof req.body === "string" ? Object.fromEntries(new URLSearchParams(req.body)) : {};
+    const query = Object.fromEntries(Object.entries({ ...body, ...(req.query as object) }).map(([k, v]) => [k, String(v)]));
+    return { status: (await receive(Id.parse(req.params).id, ["network"], { headers: req.headers, raw: "", query })).status };
+  } });
 }

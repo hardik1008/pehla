@@ -6,6 +6,7 @@ const Env = z.object({
   DATABASE_URL: z.string().default("postgres://postgres@localhost:5432/pehla"),
   APP_KEY: z.string().optional(),
   WEB_ORIGIN: z.string().default("http://localhost:3000"),
+  PUBLIC_API_URL: z.string().url().optional(), SUPPORT_EMAIL: z.string().default("hello@example.com"),
   MEMBER_DOMAINS: list, ADMIN_EMAILS: list,
   SMTP_URL: z.string().optional(), MAIL_FROM: z.string().default("Pehla <hello@example.com>"),
   TRUST_PROXY_HOPS: z.coerce.number().default(1),

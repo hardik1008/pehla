@@ -1,0 +1,165 @@
+import type { FastifyInstance, FastifyRequest } from "fastify";
+import { randomBytes } from "node:crypto";
+import type { StudioOrders } from "@pehla/shared";
+import { z } from "zod";
+import { requireAdmin, requireConfirmed, requireUser } from "../auth";
+import { ADAPTERS, detect, type Method } from "../connect/adapters";
+import { getConnection, ingest, retestClears, setUp, startTest } from "../connect/engine";
+import { safeFetch } from "../connect/safe-fetch";
+import { sha256 } from "../crypto";
+import { pool, q, tx } from "../db";
+import { bad, conflict, HttpError, notFound } from "../errors";
+import { decideMissing } from "../missing";
+import { categoryId, clearFeedCache } from "./public";
+import { link, myBrand } from "./studio";
+
+const Method_ = z.enum(Object.keys(ADAPTERS) as [Method, ...Method[]]);
+const Setup = z.object({ method: Method_, settings: z.record(z.string(), z.unknown()).default({}), secret: z.string().trim().min(8, "That secret looks too short.").max(200).optional() });
+const Id = z.object({ id: z.uuid() });
+const reason = z.string().trim().min(5, "Say why in a few words. The shopper will see it.").max(300);
+
+export async function connectRoutes(app: FastifyInstance) {
+  // These make our server visit other websites, so nobody gets to do it in bulk.
+  const visits = app.createRateLimit({ max: 20, timeWindow: "10 minutes", keyGenerator: (r) => `visit:${(r as any).who}` });
+  const mayVisit = async (req: FastifyRequest, who: string) => { (req as any).who = who; const l = await visits(req); if (!l.isAllowed && l.isExceeded) throw new HttpError(429, "slow_down", "That’s a lot of checks. Try again in ten minutes."); };
+
+  // ---------- Founders ----------
+  app.post("/v1/studio/connect/detect", async (req) => {
+    const b = await myBrand((await requireUser(req)).id); await mayVisit(req, b.id);
+    const page = await safeFetch(b.website_url).catch(() => null);
+    return { method: detect(b.website_url, page), opened: !!page };
+  });
+  app.get("/v1/studio/connect", async (req) => ({ connection: await getConnection((await myBrand((await requireUser(req)).id)).id) }));
+  app.post("/v1/studio/connect", async (req) => {
+    const b = await myBrand((await requireConfirmed(req)).user.id), s = Setup.parse(req.body);
+    if (s.method === "network") throw bad("method", "Affiliate networks are for partner stores. Contact the Pehla team.");
+    const r = await setUp(b.id, s.method, s.settings, s.method === "shopify" ? s.secret : undefined);
+    clearFeedCache();
+    return { ...r, brandId: b.id };
+  });
+  const test = async (b: any) => {
+    const [o] = await q(pool, "select landing_url from offers where brand_id = $1 order by (status = 'live') desc, created_at desc limit 1", [b.id]);
+    return startTest(b.id, o?.landing_url ?? b.website_url);
+  };
+  app.post("/v1/studio/connect/test", async (req) => { const b = await myBrand((await requireUser(req)).id); await mayVisit(req, b.id); return test(b); });
+
+  // Orders the founder types in, for stores that sell in chats.
+  app.post("/v1/studio/orders", async (req) => {
+    const b = await myBrand((await requireUser(req)).id);
+    const o = z.object({ code: z.string().trim().toUpperCase().regex(/^[A-Z0-9]{6}$/, "The code has six letters and numbers."), amountPaise: z.number().int().positive("Enter the amount they paid.").max(1e9) }).parse(req.body);
+    const [x] = await q(pool, "select method from connections where brand_id = $1", [b.id]);
+    if (x?.method !== "manual") throw conflict("method", "Your store reports orders by itself.");
+    const [k] = await q(pool, "select id from clicks where code = $1 and brand_id = $2", [o.code, b.id]);
+    if (!k) throw notFound("We don’t know that code. Check it with your customer.");
+    const r = await ingest(b.id, "manual", { type: "order", click: k.id, orderId: o.code, amountPaise: o.amountPaise });
+    if (r.status === "test") { await retestClears(b.id); clearFeedCache(); }
+    return { status: r.status };
+  });
+  app.get("/v1/studio/orders", async (req): Promise<StudioOrders> => {
+    const b = await myBrand((await requireUser(req)).id);
+    const [orders, missing] = await Promise.all([
+      q(pool, `select v.id, v.external_id "orderRef", v.amount_paise "amountPaise", v.refunded_paise "refundedPaise", v.cashback_paise + v.sharer_paise + v.platform_paise as "costPaise", v.status, v.source, v.created_at "createdAt", v.confirm_at "confirmAt", c.number
+        from conversions v left join customers c on c.brand_id = v.brand_id and c.user_id = v.user_id where v.brand_id = $1 order by v.created_at desc limit 50`, [b.id]),
+      q(pool, `select m.id, m.order_ref "orderRef", m.amount_paise "amountPaise", m.status, m.decide_by "decideBy", m.created_at "createdAt", k.created_at "clickedAt" from missing_orders m join clicks k on k.id = m.click_id where m.brand_id = $1 and m.status = 'open' order by m.decide_by limit 50`, [b.id])]);
+    return { orders, missing };
+  });
+  app.post("/v1/studio/orders/:id/cancel", async (req) => {
+    const b = await myBrand((await requireUser(req)).id), { id } = Id.parse(req.params);
+    const [v] = await q(pool, "select external_id, source from conversions where id = $1 and brand_id = $2", [id, b.id]);
+    if (!v) throw notFound();
+    const [x] = await q(pool, "select method from connections where brand_id = $1", [b.id]);
+    await ingest(b.id, x.method, { type: "cancel", orderId: v.external_id });
+    return { ok: true };
+  });
+  app.post("/v1/studio/missing/:id", async (req) => {
+    const b = await myBrand((await requireUser(req)).id), d = z.discriminatedUnion("approve", [z.object({ approve: z.literal(true) }), z.object({ approve: z.literal(false), reason })]).parse(req.body);
+    await decideMissing(Id.parse(req.params).id, d.approve, d.approve ? null : d.reason, { ownerOf: b.id });
+    return { ok: true };
+  });
+  app.post("/v1/studio/reviews/:id/reply", async (req) => {
+    const b = await myBrand((await requireUser(req)).id), { reply } = z.object({ reply: z.string().trim().min(2, "Write a reply.").max(500) }).parse(req.body);
+    if (!(await pool.query("update reviews set reply = $3 where id = $1 and brand_id = $2", [Id.parse(req.params).id, b.id, reply])).rowCount) throw notFound();
+    return { ok: true };
+  });
+  app.post("/v1/studio/traction", async (req) => {
+    const b = await myBrand((await requireUser(req)).id), { on } = z.object({ on: z.boolean() }).parse(req.body);
+    await pool.query("update brands set show_traction = $2 where id = $1", [b.id, on]);
+    return { ok: true };
+  });
+
+  // ---------- Photos ----------
+  await app.register(async (photos) => {
+    photos.addContentTypeParser(["image/jpeg", "image/png", "image/webp"], { parseAs: "buffer", bodyLimit: 10 * 1024 * 1024 }, (_r, body, done) => done(null, body));
+    photos.post("/v1/studio/photos", async (req) => {
+      const b = await myBrand((await requireUser(req)).id);
+      if (!Buffer.isBuffer(req.body)) throw bad("type", "Use a JPG, PNG or WebP photo.");
+      return { id: await savePhoto(b.id, req.body) };
+    });
+  });
+  app.post("/v1/studio/photos/arrange", async (req) => {
+    const b = await myBrand((await requireUser(req)).id), { ids } = z.object({ ids: z.array(z.string()).max(6) }).parse(req.body);
+    if (new Set(ids).size !== ids.length || ids.some((i) => !b.photos.includes(i))) throw bad("photos", "Those photos don’t match. Reload and try again.");
+    await pool.query("update brands set photos = $2 where id = $1", [b.id, ids]);
+    clearFeedCache();
+    return { ok: true };
+  });
+
+  // ---------- Partner stores, set up by the Pehla team ----------
+  app.post("/v1/admin/partners", async (req) => {
+    const admin = await requireAdmin(req);
+    const p = z.object({ name: z.string().trim().min(2).max(40), tagline: z.string().trim().min(5).max(80), category: categoryId, websiteUrl: link, creditPaise: z.number().int().min(0).max(1e10), template: z.string(), click: z.string().optional(), order: z.string().optional(), amount: z.string().optional(), status: z.string().optional(), publicBps: z.number().int().min(10).max(7000), holdDays: z.number().int().min(0).max(90) }).parse(req.body);
+    const settings = ADAPTERS.network.settings.parse(p), slug = `${p.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "store"}-${randomBytes(2).toString("hex")}`;
+    const id = await tx(async (c) => {
+      const [b] = await q(c, "insert into brands (kind, slug, name, tagline, category, palette, website_url, status, credit_paise) values ('partner',$1,$2,$3,$4,3,$5,'approved',$6) returning id", [slug, p.name, p.tagline, p.category, p.websiteUrl, p.creditPaise]);
+      // The commission a network pays is the only money here, so there is no separate fee or sharing reward to charge.
+      await c.query(`insert into offers (brand_id, title, landing_url, public_bps, member_bps, sharer_bps, platform_bps, order_cap_paise, hold_days, budget_paise, status) values ($1,$2,$3,$4,$4,0,0,$5,$6,$7,'live')`, [b.id, `Cashback at ${p.name}`, p.websiteUrl, p.publicBps, 1_00_000_00, p.holdDays, 1e12]);
+      await c.query("insert into audit_log (actor_id, action, target) values ($1,'partner.create',$2)", [admin.id, b.id]);
+      return b.id as string;
+    });
+    return { id, slug, ...(await setUp(id, "network", settings)) };
+  });
+  app.get("/v1/admin/brands/:id/connect", async (req) => { await requireAdmin(req); return { connection: await getConnection(Id.parse(req.params).id) }; });
+  app.post("/v1/admin/brands/:id/connect/test", async (req) => {
+    const admin = await requireAdmin(req), { id } = Id.parse(req.params); await mayVisit(req, admin.id);
+    const [b] = await q(pool, "select * from brands where id = $1", [id]);
+    if (!b) throw notFound();
+    return test(b);
+  });
+  app.post("/v1/admin/missing/:id", async (req) => {
+    const admin = await requireAdmin(req), d = z.discriminatedUnion("approve", [z.object({ approve: z.literal(true) }), z.object({ approve: z.literal(false), reason })]).parse(req.body);
+    await decideMissing(Id.parse(req.params).id, d.approve, d.approve ? null : d.reason, { admin: admin.id });
+    return { ok: true };
+  });
+  app.post("/v1/admin/reviews/:id/hide", async (req) => {
+    const admin = await requireAdmin(req), { id } = Id.parse(req.params);
+    await tx(async (c) => {
+      const [r] = await q(c, "update reviews set hidden = true where id = $1 and not hidden returning brand_id, rating", [id]);
+      if (!r) throw notFound();
+      await c.query("update brands set rating_sum = rating_sum - $2, rating_count = rating_count - 1 where id = $1", [r.brand_id, r.rating]);
+      await c.query("insert into audit_log (actor_id, action, target) values ($1,'review.hide',$2)", [admin.id, id]);
+    });
+    return { ok: true };
+  });
+}
+/** Re-encodes the photo, which also strips location data and anything hidden in the file. */
+export async function savePhoto(brandId: string, data: Buffer): Promise<string> {
+  const { default: sharp } = await import("sharp");
+  const make = async (size: number) => sharp(data, { limitInputPixels: 50_000_000 }).rotate().resize(size, size, { fit: "inside", withoutEnlargement: true }).webp({ quality: 82 }).toBuffer();
+  let large: Buffer, small: Buffer;
+  try {
+    const m = await sharp(data, { limitInputPixels: 50_000_000 }).metadata();
+    if (Math.min(m.width ?? 0, m.height ?? 0) < 400) throw bad("small", "Use a photo at least 400 pixels wide and tall.");
+    [large, small] = [await make(1400), await make(560)];
+  } catch (e) { if (e instanceof HttpError) throw e; throw bad("photo", "We couldn’t read that photo. Try a different one."); }
+  const id = sha256(`${brandId}:${large.toString("base64")}`).toString("hex").slice(0, 32);
+  await tx(async (c) => {
+    // The brand first: adding the image also touches it, and two uploads doing that in the other order would block each other.
+    const [b] = await q(c, "select photos from brands where id = $1 for update", [brandId]);
+    if (b.photos.includes(id)) return;
+    if (b.photos.length >= 6) throw bad("full", "You can have six photos. Remove one first.");
+    await c.query("insert into images (id, brand_id, small, large) values ($1,$2,$3,$4) on conflict do nothing", [id, brandId, small, large]);
+    await c.query("update brands set photos = photos || $2::text where id = $1", [brandId, id]);
+  });
+  clearFeedCache();
+  return id;
+}

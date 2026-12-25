@@ -1,26 +1,37 @@
 import { splitOrder } from "@pehla/shared";
 import { config } from "./config";
-import { q, tx, pool } from "./db";
+import type { PoolClient } from "pg";
+import { q, tx, pool, type Db } from "./db";
+import { adapter } from "./connect/adapters";
+import { heardFrom, shortCode } from "./connect/engine";
 import { bad, conflict, notFound } from "./errors";
 import { useClaim } from "./drops";
 import { emit } from "./events";
 import { balance, post } from "./ledger";
 
 /** Shared by offers and drops. Expects aliases o (offers), b (brands), a (brand_funds account). */
-export const OFFER_IS_OPEN = `o.status = 'live' and b.status = 'approved' and (o.ends_at is null or o.ends_at > now()) and o.spent_paise < o.budget_paise and coalesce(a.balance_paise, 0) > 0`;
+export const OFFER_IS_OPEN = `o.status = 'live' and b.status = 'approved' and (o.ends_at is null or o.ends_at > now()) and o.spent_paise < o.budget_paise and coalesce(a.balance_paise, 0) + b.credit_paise > 0
+  and exists (select 1 from connections x where x.brand_id = b.id and x.status = 'live')`;
 const LOW_FUNDS = 500_00;
 export async function resolveSharer(ref?: string): Promise<string | null> {
   return ref ? (await q(pool, "select id from users where ref_code = $1", [ref]))[0]?.id ?? null : null;
 }
-export function landingUrl(offer: { landing_url: string; coupon: string | null }, clickId: string) {
-  const url = new URL(offer.landing_url);
-  url.searchParams.set("pehla_click", clickId);
-  if (offer.coupon) url.searchParams.set("coupon", offer.coupon);
-  return url.toString();
+export type Visit = { url: string; code: string | null };
+/** Where to send the shopper, in whatever form their store understands. */
+export async function visit(db: Db, offer: { brand_id: string; landing_url: string; coupon: string | null }, clickId: string): Promise<Visit> {
+  const [x] = await q(db, "select method, settings from connections where brand_id = $1", [offer.brand_id]);
+  const landing = new URL(offer.landing_url);
+  if (offer.coupon) landing.searchParams.set("coupon", offer.coupon);
+  let code: string | null = null;
+  if (x.method === "manual") {
+    for (let i = 0; !code && i < 5; i++) code = (await q(db, "update clicks set code = $2 where id = $1 and not exists (select 1 from clicks where code = $2) returning code", [clickId, shortCode()]))[0]?.code ?? null;
+    if (!code) throw new Error("no free visit code");
+  }
+  return { url: adapter(x.method).link(landing.toString(), { id: clickId, code }, x.settings), code };
 }
 type Who = { id: string; isMember: boolean } | null;
 
-export async function createClick(offerId: string, user: Who, ref?: string): Promise<string> {
+export async function createClick(offerId: string, user: Who, ref?: string): Promise<Visit> {
   const [o] = await q(pool, `
     select o.*, b.owner_id from offers o join brands b on b.id = o.brand_id
     left join accounts a on a.kind = 'brand_funds' and a.owner_id = b.id
@@ -34,15 +45,17 @@ export async function createClick(offerId: string, user: Who, ref?: string): Pro
     insert into clicks (offer_id, brand_id, user_id, sharer_id, user_bps, sharer_bps, platform_bps, order_cap_paise, hold_days)
     values ($1,$2,$3,$4,$5,$6,$7,$8,$9) returning id`,
     [o.id, o.brand_id, user?.id ?? null, sharerId, userBps, sharerId ? o.sharer_bps : 0, o.platform_bps, o.order_cap_paise, o.hold_days]);
-  return landingUrl(o, click.id);
+  return visit(pool, o, click.id);
 }
 
 /** A brand reports an order. Safe to retry: the same order id always returns the same conversion. */
-export async function recordOrder(brandId: string, input: { clickId: string; orderId: string; amountPaise: number }) {
-  return tx(async (c) => {
-    const [k] = await q(c, `select *, created_at > now() - make_interval(days => $3) as fresh from clicks where id = $1 and brand_id = $2`,
-      [input.clickId, brandId, config.attributionDays]);
+export async function recordOrder(brandId: string, input: { clickId: string; orderId: string; amountPaise: number }, how: { source?: string; asOf?: Date; c?: PoolClient } = {}) {
+  const run = async (c: PoolClient) => {
+    const [k] = await q(c, `select *, created_at > coalesce($4, now()) - make_interval(days => $3) as fresh from clicks where id = $1 and brand_id = $2 and not is_test`,
+      [input.clickId, brandId, config.attributionDays, how.asOf ?? null]);
     if (!k) throw notFound("Unknown click id for this brand.");
+    // Taken first, because deciding a missing order locks it before touching money too.
+    await c.query("select 1 from missing_orders where click_id = $1 and status in ('open','escalated') for update", [k.id]);
     const existing = async () => {
       const [old] = await q(c, "select id, status, amount_paise, click_id from conversions where brand_id = $1 and external_id = $2", [brandId, input.orderId]);
       if (old && (old.amount_paise !== input.amountPaise || old.click_id !== input.clickId)) throw conflict("order_mismatch", "This order id was already reported with different details.");
@@ -58,9 +71,9 @@ export async function recordOrder(brandId: string, input: { clickId: string; ord
     }
     const s = splitOrder(input.amountPaise, { userBps, sharerBps: k.sharer_bps, platformBps: k.platform_bps, orderCapPaise: k.order_cap_paise });
     const [v] = k.fresh ? await q(c, `
-      insert into conversions (click_id, brand_id, offer_id, external_id, user_id, sharer_id, amount_paise, cashback_paise, sharer_paise, platform_paise, confirm_at, claim_id)
-      values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10, now() + make_interval(days => $11), $12) on conflict (brand_id, external_id) do nothing returning id, status, confirm_at`,
-      [k.id, brandId, k.offer_id, input.orderId, k.user_id, k.sharer_id, input.amountPaise, s.cashback, s.sharer, s.platform, k.hold_days, claimId]) : [];
+      insert into conversions (click_id, brand_id, offer_id, external_id, user_id, sharer_id, amount_paise, cashback_paise, sharer_paise, platform_paise, confirm_at, claim_id, user_bps, source)
+      values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10, now() + make_interval(days => $11), $12, $13, $14) on conflict (brand_id, external_id) do nothing returning id, status, confirm_at`,
+      [k.id, brandId, k.offer_id, input.orderId, k.user_id, k.sharer_id, input.amountPaise, s.cashback, s.sharer, s.platform, k.hold_days, claimId, userBps, how.source ?? "api"]) : [];
     if (!v) {
       const old = await existing();
       if (!old) throw bad("click_expired", `Clicks count for ${config.attributionDays} days. This one is older.`);
@@ -79,8 +92,44 @@ export async function recordOrder(brandId: string, input: { clickId: string; ord
     if (s.sharer) await emit(c, "cashback.tracked", `${v.id}:sharer`, k.sharer_id, { brand: b.name, paise: s.sharer, sharer: true, unlocks });
     if (b.n === 1) await emit(c, "brand.first_order", brandId, b.owner_id, { brand: b.name, paise: input.amountPaise });
     if (left < LOW_FUNDS && left + s.cost >= LOW_FUNDS) await emit(c, "brand.low_funds", v.id, b.owner_id, { brand: b.name, paise: Math.max(0, left) });
+    if (k.user_id) {
+      // post() locked this brand's funds, so customer numbers are handed out one at a time and never repeat.
+      const [n] = await q(c, "insert into customers (brand_id, user_id, number) select $1, $2, coalesce(max(number), 0) + 1 from customers where brand_id = $1 on conflict do nothing returning number", [brandId, k.user_id]);
+      if (n) await c.query("update brands set customers = customers + 1 where id = $1", [brandId]);
+    }
+    if (how.source !== "missing") {
+      await c.query("update missing_orders set status = 'approved', decided_at = now() where click_id = $1 and status in ('open','escalated')", [k.id]);
+      await heardFrom(c, brandId);
+    }
     return { id: v.id as string, status: v.status as string, duplicate: false };
+  };
+  return how.c ? run(how.c) : tx(run);
+}
+
+/** Part of an order came back. Cashback is worked out again on what the shopper kept. */
+export async function refundOrder(brandId: string, r: { orderId: string; refundId: string; amountPaise: number; soFar?: boolean }): Promise<{ id: string; status: string }> {
+  if (!Number.isSafeInteger(r.amountPaise) || r.amountPaise <= 0) throw bad("amount", "The refund has no amount.");
+  const left = await tx(async (c) => {
+    const [v] = await q(c, "select v.*, b.name, k.sharer_bps, k.platform_bps, k.order_cap_paise from conversions v join brands b on b.id = v.brand_id join clicks k on k.id = v.click_id where v.brand_id = $1 and v.external_id = $2 for update of v", [brandId, r.orderId]);
+    if (!v) throw notFound("Unknown order id.");
+    const [old] = await q(c, "select 1 from refunds where brand_id = $1 and refund_id = $2", [brandId, r.refundId]);
+    if (old || v.status === "reversed") return { id: v.id, status: v.status };
+    if (v.status === "confirmed") throw conflict("already_confirmed", "The return window has closed and the cashback was released.");
+    const refunded = Math.min(v.amount_paise, r.soFar ? Math.max(v.refunded_paise, r.amountPaise) : v.refunded_paise + r.amountPaise);
+    if (refunded === v.refunded_paise) return { id: v.id, status: v.status };
+    if (refunded === v.amount_paise) return null; // nothing kept: the same as cancelling
+    const s = splitOrder(v.amount_paise - refunded, { userBps: v.user_bps, sharerBps: v.sharer_bps, platformBps: v.platform_bps, orderCapPaise: v.order_cap_paise });
+    const back = { user: v.cashback_paise - s.cashback, sharer: v.sharer_paise - s.sharer, platform: v.platform_paise - s.platform }, cost = back.user + back.sharer + back.platform;
+    await c.query("insert into refunds (brand_id, refund_id, conversion_id, amount_paise) values ($1,$2,$3,$4)", [brandId, r.refundId, v.id, r.amountPaise]);
+    await c.query("update conversions set refunded_paise = $2, cashback_paise = $3, sharer_paise = $4, platform_paise = $5 where id = $1", [v.id, refunded, s.cashback, s.sharer, s.platform]);
+    await post(c, `refund:${brandId}:${r.refundId}`, [
+      { kind: "user_pending", owner: v.user_id, amount: -back.user }, { kind: "user_pending", owner: v.sharer_id, amount: -back.sharer },
+      { kind: "platform_pending", amount: -back.platform }, { kind: "brand_funds", owner: brandId, amount: cost }]);
+    await c.query("update offers set spent_paise = spent_paise - $2 where id = $1", [v.offer_id, cost]);
+    if (back.user) await emit(c, "cashback.reduced", `${r.refundId}:${v.id}`, v.user_id, { brand: v.name, paise: s.cashback });
+    return { id: v.id, status: v.status };
   });
+  return left ?? reverseOrder(brandId, r.orderId);
 }
 
 export async function reverseOrder(brandId: string, orderId: string) {

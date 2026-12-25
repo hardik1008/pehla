@@ -11,6 +11,8 @@ import { pool } from "./db";
 import { HttpError } from "./errors";
 import { accountRoutes } from "./routes/account";
 import { adminRoutes } from "./routes/admin";
+import { communityRoutes } from "./routes/community";
+import { connectRoutes } from "./routes/connect";
 import { brandApiRoutes } from "./routes/brand-api";
 import { publicRoutes } from "./routes/public";
 import { studioRoutes } from "./routes/studio";
@@ -51,6 +53,8 @@ export async function buildApp() {
   await app.register(userRoutes);
   await app.register(whatsappRoutes);
   await app.register(studioRoutes);
+  await app.register(connectRoutes);
+  await app.register(communityRoutes);
   await app.register(adminRoutes);
   await app.register(brandApiRoutes);
   if (!isProd) await app.register((await import("./routes/dev")).devRoutes);

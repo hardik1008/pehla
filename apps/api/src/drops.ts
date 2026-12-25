@@ -2,27 +2,28 @@ import type { Drop } from "@pehla/shared";
 import type { PoolClient } from "pg";
 import { pool, q, tx } from "./db";
 import { conflict, notFound } from "./errors";
+import { brandCard } from "./cards";
 import { emit } from "./events";
-import { landingUrl, OFFER_IS_OPEN, resolveSharer } from "./rewards";
+import { OFFER_IS_OPEN, resolveSharer, visit, type Visit } from "./rewards";
 
 export const HOLD_MINUTES = 30;
 const GRACE_MINUTES = 15; // Stores may report an order a little late. The shopper shouldn't lose out.
 const MAX_ATTEMPTS = 3;
 
 export async function listDrops(): Promise<Drop[]> {
-  const rows = await q(pool, `select d.*, o.public_bps, o.member_bps, o.order_cap_paise, o.title, b.slug, b.name, b.tagline, b.category, b.palette
+  const rows = await q(pool, `select d.*, o.public_bps, o.member_bps, o.order_cap_paise, o.title, b.slug, b.name, b.tagline, b.category, b.palette, b.photos, b.customers, b.rating_sum, b.rating_count, b.kind
     from drops d join offers o on o.id = d.offer_id join brands b on b.id = o.brand_id left join accounts a on a.kind = 'brand_funds' and a.owner_id = b.id
     where d.status = 'approved' and d.ends_at > now() and d.starts_at < now() + interval '14 days' and ${OFFER_IS_OPEN}
     order by (d.taken >= d.slots), d.starts_at limit 30`);
   return rows.map((r) => ({
     id: r.id, offerId: r.offer_id, title: r.title, bps: r.user_bps, publicBps: r.public_bps, memberBps: r.member_bps, slots: r.slots, left: r.slots - r.taken,
     startsAt: r.starts_at, endsAt: r.ends_at, orderCapPaise: r.order_cap_paise, holdMinutes: HOLD_MINUTES,
-    brand: { slug: r.slug, name: r.name, tagline: r.tagline, category: r.category, palette: r.palette },
+    brand: brandCard(r),
   }));
 }
 
 /** Takes a place, or returns the shopper's existing one. Lock order everywhere: claim, then drop. */
-export async function claimDrop(dropId: string, user: { id: string }, ref?: string): Promise<{ url: string; expiresAt: string }> {
+export async function claimDrop(dropId: string, user: { id: string }, ref?: string): Promise<Visit & { expiresAt: string }> {
   const sharer = await resolveSharer(ref);
   return tx(async (c) => {
     const [d] = await q(c, `select o.*, d.user_bps, d.slots, d.taken, d.starts_at > now() as early, d.ends_at <= now() as over, b.owner_id
@@ -51,9 +52,10 @@ export async function claimDrop(dropId: string, user: { id: string }, ref?: stri
     const [click] = await q(c, `insert into clicks (offer_id, brand_id, user_id, sharer_id, user_bps, base_user_bps, sharer_bps, platform_bps, order_cap_paise, hold_days, claim_id)
       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) returning id`,
       [d.id, d.brand_id, user.id, sharerId, d.user_bps, member.is_member ? d.member_bps : d.public_bps, sharerId ? d.sharer_bps : 0, d.platform_bps, d.order_cap_paise, d.hold_days, k.id]);
+    const go = await visit(c, d, click.id);
     // Last step before commit, so the busy counter row is locked for as short a time as possible.
     if (renew && k.status === "released" && !(await takePlace(c, dropId))) throw soldOut();
-    return { url: landingUrl(d, click.id), expiresAt };
+    return { ...go, expiresAt };
   });
 }
 const takePlace = async (c: PoolClient, dropId: string) => !!(await c.query("update drops set taken = taken + 1 where id = $1 and taken < slots and ends_at > now() and status = 'approved'", [dropId])).rowCount;
