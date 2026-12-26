@@ -71,7 +71,7 @@ export async function communityRoutes(app: FastifyInstance) {
       list("select amount_paise / 100.0 rupees, upi, status, created_at at from payouts where user_id = $1 order by created_at desc"),
       list("select b.name store, r.rating, r.body, r.created_at at from reviews r join brands b on b.id = r.brand_id where r.user_id = $1"),
       list("select b.name store from saves s join brands b on b.id = s.brand_id where s.user_id = $1"),
-      list("select b.name store, m.order_ref order_number, m.amount_paise / 100.0 rupees, m.payment_ref payment_reference, m.status, m.created_at at from missing_orders m join brands b on b.id = m.brand_id where m.user_id = $1"),
+      list("select b.name store, m.order_ref order_number, m.amount_paise / 100.0 rupees, m.payment_ref payment_reference, m.note, m.status, m.created_at at from missing_orders m join brands b on b.id = m.brand_id where m.user_id = $1"),
       list("select label device, created_at signed_in, seen_at last_seen from sessions where user_id = $1")]);
     return { account, visits, orders, withdrawals, reviews, saved, missing_orders: missing, devices };
   });
@@ -79,7 +79,7 @@ export async function communityRoutes(app: FastifyInstance) {
     const { user: u } = await requireConfirmed(req), { lose } = z.object({ lose: z.number().int().min(0) }).parse(req.body);
     await tx(async (c) => {
       await c.query("update missing_orders set status = 'closed', reason = 'Account deleted' where user_id = $1 and status in ('open','escalated')", [u.id]);
-      await c.query("update missing_orders set payment_ref = null where user_id = $1 and payment_ref is not null", [u.id]);
+      await c.query("update missing_orders set payment_ref = null, note = null where user_id = $1", [u.id]);
       const accounts = await q(c, "select balance_paise b from accounts where owner_id = $1 and kind in ('user_pending','user_available') order by kind for update", [u.id]);
       if ((await q(c, "select 1 from brands where owner_id = $1", [u.id])).length) throw conflict("has_startup", "You have a startup on Pehla. Contact us and we’ll close both together.");
       if ((await q(c, "select 1 from payouts where user_id = $1 and status = 'requested'", [u.id])).length) throw conflict("payout_waiting", "A withdrawal is still on its way. Delete your account once it arrives.");

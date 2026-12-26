@@ -1,9 +1,10 @@
-import { inr } from "@pehla/shared";
+import { inr, type SellerRecord } from "@pehla/shared";
 import { config } from "./config";
 import { pool, q, tx } from "./db";
 import { bad, conflict, HttpError, notFound } from "./errors";
 import { emit } from "./events";
-import { lockVisit, recordOrder } from "./rewards";
+import { raise } from "./ops";
+import { correctOrder, lockVisit, recordOrder } from "./rewards";
 export const ANSWER_HOURS = 72;
 /** "I ordered, but nothing showed up." If the startup doesn't answer in time, the shopper wins. */
 export async function reportMissing(userId: string, i: { clickId: string; orderRef?: string; amountPaise: number; paymentRef?: string }) {
@@ -22,8 +23,8 @@ export async function reportMissing(userId: string, i: { clickId: string; orderR
     if (!orderRef) throw bad("invalid", "Enter the order number.");
     if (code) {
       const [v] = await q(c, "select amount_paise, status from conversions where click_id = $1 order by created_at desc limit 1", [k.id]);
-      if (v?.status === "reversed") throw conflict("returned", "The seller marked this order as returned. If that’s wrong, write to us from the Help page.");
-      if (v && !k.same) throw conflict("amount_differs", `The seller already entered ${inr(v.amount_paise)} for this code. If that’s wrong, write to us from the Help page.`);
+      if (v?.status === "reversed") throw conflict("returned", "The seller marked this order as returned. If that’s wrong, open the order in your wallet.");
+      if (v && !k.same) throw conflict("amount_differs", `The seller already entered ${inr(v.amount_paise)} for this code. If that’s wrong, open the order in your wallet.`);
       if ((await q(c, "select 1 from missing_orders where click_id = $1 and status in ('declined','closed')", [k.id])).length) throw conflict("answered", "The seller has already answered this one. You can ask us to check it.");
     }
     if (k.tracked || k.same) throw conflict("tracked", "That order is already in your wallet.");
@@ -40,6 +41,48 @@ export async function reportMissing(userId: string, i: { clickId: string; orderR
     } catch (e: any) { if (e.code === "23505") throw conflict("reported", "You’ve already reported this one."); throw e; }
   });
 }
+/** Which orders a shopper can question: ones a chat seller typed in by hand, once each. Expects v (conversions) and k (clicks). */
+export const CAN_DISPUTE = `k.code is not null and v.status in ('pending','reversed') and v.checked_at is null and v.created_at > now() - interval '30 days' and not exists (select 1 from missing_orders d where d.conversion_id = v.id)`;
+/** "I kept it" or "I paid more than that". Nobody but our team can settle this, because the seller has already had their say. */
+export async function disputeOrder(userId: string, id: string, i: { amountPaise?: number; note: string; paymentRef?: string }) {
+  await tx(async (c) => {
+    await c.query("select pg_advisory_xact_lock(hashtextextended($1, 11))", [userId]);
+    const [at] = await q(c, "select click_id from conversions where id = $1 and user_id = $2", [id, userId]);
+    if (!at) throw notFound("We can’t find that order.");
+    await lockVisit(c, at.click_id);
+    const [v] = await q(c, `select v.*, ${CAN_DISPUTE} ok, exists (select 1 from conversions n where n.click_id = v.click_id and n.id <> v.id and n.status <> 'reversed') again from conversions v join clicks k on k.id = v.click_id where v.id = $1 for update of v`, [id]);
+    if (!v.ok) throw conflict("no_dispute", "We can’t check this order again. Write to us from the Help page.");
+    if (v.again) throw conflict("again", "The seller entered this order again. Look for it in your wallet.");
+    const back = v.status === "reversed", amount = back ? v.amount_paise : i.amountPaise;
+    if (!amount || (!back && amount <= v.amount_paise)) throw bad("amount", `Enter what you paid. The seller entered ${inr(v.amount_paise)}.`);
+    if ((await q(c, "select count(*) n from missing_orders where user_id = $1 and status in ('open','escalated')", [userId]))[0].n >= 3) throw conflict("too_many", "You have three reports waiting. We’ll sort those out first.");
+    try {
+      await c.query("insert into missing_orders (user_id, brand_id, click_id, order_ref, amount_paise, status, decide_by, payment_ref, conversion_id, note) values ($1,$2,$3,$4,$5,'escalated',now(),$6,$7,$8)",
+        [userId, v.brand_id, v.click_id, `${v.external_id}/check`, amount, i.paymentRef || null, id, i.note]);
+    } catch (e: any) { if (e.code === "23505") throw conflict("reported", "You’ve already reported this one."); throw e; }
+  });
+}
+/** How a seller has behaved in 90 days. "Overruled" is our team siding with the shopper after they said no, or got an order wrong. */
+const RECORD = `select b.id, b.name,
+    (select count(*) from conversions v where v.brand_id = b.id and v.created_at > now() - interval '90 days') orders,
+    (select count(*) from conversions v where v.brand_id = b.id and v.created_at > now() - interval '90 days' and v.status = 'reversed') returned,
+    count(m.id) filter (where m.conversion_id is null and m.reason is not null) refused, count(m.id) filter (where m.auto) silent,
+    count(m.id) filter (where m.status = 'approved' and not m.auto and (m.reason is not null or m.conversion_id is not null)) overruled
+  from brands b left join missing_orders m on m.brand_id = b.id and m.created_at > now() - interval '90 days'`;
+export async function sellerRecord(brandId: string): Promise<SellerRecord> {
+  const [r] = await q(pool, `${RECORD} where b.id = $1 group by b.id`, [brandId]);
+  if (!r) throw notFound();
+  return { orders: r.orders, returned: r.returned, refused: r.refused, silent: r.silent, overruled: r.overruled };
+}
+/** Tells the team about sellers who keep getting it wrong. Each new count is its own alert, so a solved one stays quiet until something else happens. */
+export async function watchSellers() {
+  const rows = await q(pool, `select * from (${RECORD} where b.status = 'approved' and b.owner_id is not null group by b.id) x where overruled >= 2 or silent >= 3 or (orders >= 6 and returned * 2 >= orders)`);
+  for (const r of rows) {
+    const key = `seller:${r.id}:${r.overruled >= 2 ? r.overruled : 0}:${r.silent >= 3 ? r.silent : 0}:${r.orders >= 6 && r.returned * 2 >= r.orders}`;
+    if ((await q(pool, "select 1 from alerts where key = $1", [key])).length) continue;
+    await raise(key, `Check on ${r.name}`, `In 90 days: ${r.orders} orders, ${r.returned} returned, ${r.overruled} times we sided with the shopper, ${r.silent} times they didn’t answer. Talk to them, or suspend the store.`);
+  }
+}
 type By = { ownerOf: string } | { admin: string } | { auto: true };
 export async function decideMissing(id: string, approve: boolean, reason: string | null, by: By) {
   await tx(async (c) => {
@@ -50,7 +93,8 @@ export async function decideMissing(id: string, approve: boolean, reason: string
     if (m.status !== ("admin" in by ? "escalated" : "open")) throw conflict("decided", "This one has already been decided.");
     if (approve) {
       // Judged by the day they reported it, not the day it was decided. A chat seller's yes is how they report an order.
-      const r = await recordOrder(m.brand_id, { clickId: m.click_id, orderId: m.order_ref, amountPaise: m.amount_paise }, { source: m.code && "ownerOf" in by ? "manual" : "missing", asOf: m.created_at, c });
+      if (m.conversion_id) await correctOrder(c, m.conversion_id, m.amount_paise, id);
+      const r = m.conversion_id ? { duplicate: false } : await recordOrder(m.brand_id, { clickId: m.click_id, orderId: m.order_ref, amountPaise: m.amount_paise }, { source: m.code && "ownerOf" in by ? "manual" : "missing", asOf: m.created_at, c });
       await c.query("update missing_orders set status = 'approved', auto = $2, decided_at = now() where id = $1", [id, "auto" in by]);
       if (!r.duplicate) return; // "cashback tracked" already tells them
     } else {

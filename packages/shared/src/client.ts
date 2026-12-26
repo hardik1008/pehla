@@ -1,4 +1,4 @@
-import type { AdminCampus, AdminPerson, AdminQueue, AdminReview, AuditEntry, Backed, BrandPage, Business, Campus, Connection, ConnectMethod, Drops, Growth, MyDrops, Notifications, Offer, Page, PushSettings, PushTopic, Security, Studio, StudioOrders, Topup, Traction, Visits, User, Wallet } from "./types";
+import type { AdminCampus, AdminPerson, AdminQueue, AdminReview, AuditEntry, Backed, BrandPage, Business, Campus, Connection, ConnectMethod, Drops, Growth, MyDrops, Notifications, Offer, Page, PushSettings, PushTopic, Security, SellerRecord, Studio, StudioOrders, Topup, Traction, Visits, User, Wallet } from "./types";
 
 export class ApiError extends Error {
   constructor(public status: number, public code: string, message: string) { super(message); }
@@ -104,6 +104,7 @@ export function createClient({ baseUrl, headers, fetch: f = fetch }: Options) {
     review: (slug: string, rating: number, body: string) => call("POST", `/v1/brands/${slug}/review`, { rating, body }),
     visits: () => call<Visits>("GET", "/v1/visits"),
     reportMissing: (m: { clickId: string; orderRef?: string; amountPaise: number; paymentRef?: string }) => call<{ id: string; decideBy: string }>("POST", "/v1/missing", m),
+    disputeOrder: (id: string, d: { amountPaise?: number; note: string; paymentRef?: string }) => call("POST", `/v1/orders/${id}/dispute`, d),
     escalateMissing: (id: string) => call("POST", `/v1/missing/${id}/escalate`, {}),
     leaving: () => call<{ availablePaise: number; pendingPaise: number }>("GET", "/v1/account/leaving"),
     deleteAccount: (lose: number) => call("POST", "/v1/account/delete", { lose }),
@@ -132,6 +133,7 @@ export function createClient({ baseUrl, headers, fetch: f = fetch }: Options) {
     addPartner: (p: unknown) => call<{ id: string; slug: string; secret: string }>("POST", "/v1/admin/partners", p),
     adminConnection: (id: string) => call<{ connection: Connection | null }>("GET", `/v1/admin/brands/${id}/connect`),
     adminTest: (id: string) => call<Visit>("POST", `/v1/admin/brands/${id}/connect/test`, {}),
+    adminSellerRecord: (id: string) => call<SellerRecord>("GET", `/v1/admin/brands/${id}/record`),
     adminMissing: (id: string, d: { approve: true } | { approve: false; reason: string }) => call("POST", `/v1/admin/missing/${id}`, d),
     adminHideReview: (id: string) => call("POST", `/v1/admin/reviews/${id}/hide`, {}),
     adminQueue: () => call<AdminQueue>("GET", "/v1/admin/queue"),

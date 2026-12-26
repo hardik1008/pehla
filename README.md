@@ -47,6 +47,6 @@ node e2e/money.mjs     # top-ups, sponsored places and withdrawals, see docs/PAY
 ```
 
 ## Put it online
-`./deploy/start.sh` runs everything on one server and prints what is still missing for a public launch. Read [putting it online](docs/DEPLOY.md), [real money](docs/PAYMENTS.md) and [app stores](docs/APP-STORES.md).
+`./deploy/start.sh` runs everything on one server and prints what is still missing for a public launch. Start with the [launch and funding plan](docs/LAUNCH-PLAN.md), then read [putting it online](docs/DEPLOY.md), [real money](docs/PAYMENTS.md) and [app stores](docs/APP-STORES.md).
 
 Also see [architecture](docs/ARCHITECTURE.md), [store integration](docs/INTEGRATION.md), [push setup](docs/PUSH.md), [WhatsApp setup](docs/WHATSAPP.md), [comparison with CashKaro](docs/COMPARISON.md) and the [prompt pack](docs/PROMPTS.md).

@@ -10,6 +10,7 @@ import { isPushEndpoint, testKey } from "../push";
 import { claimDrop } from "../drops";
 import { notFound } from "../errors";
 import { balance } from "../ledger";
+import { CAN_DISPUTE, disputeOrder } from "../missing";
 import { createClick, requestPayout } from "../rewards";
 
 const uuid = z.uuid("That link isn't valid.");
@@ -94,14 +95,20 @@ export async function userRoutes(app: FastifyInstance) {
     const [pendingPaise, availablePaise, conversions, payouts, [e]] = await Promise.all([
       balance(pool, "user_pending", u.id), balance(pool, "user_available", u.id),
       q(pool, `select v.id, b.name as "brandName", b.slug as "brandSlug", v.amount_paise as "amountPaise", v.status, v.confirm_at as "confirmAt", v.created_at as "createdAt", k.created_at as "clickedAt", v.refunded_paise as "refundedPaise", v.external_id as "orderRef",
-          case when v.user_id = $1 then v.cashback_paise else v.sharer_paise end as "rewardPaise", case when v.user_id = $1 then 'buyer' else 'sharer' end as role
+          case when v.user_id = $1 then v.cashback_paise else v.sharer_paise end as "rewardPaise", case when v.user_id = $1 then 'buyer' else 'sharer' end as role,
+          v.user_id = $1 and (${CAN_DISPUTE}) as "canDispute", exists (select 1 from missing_orders m where m.conversion_id = v.id and m.status = 'escalated') as checking
         from conversions v join brands b on b.id = v.brand_id join clicks k on k.id = v.click_id where v.user_id = $1 or v.sharer_id = $1 order by v.created_at desc limit 50`, [u.id]),
       q(pool, `select id, amount_paise as "amountPaise", upi, status, created_at as "createdAt" from payouts where user_id = $1 order by created_at desc limit 20`, [u.id]),
       q(pool, `select (select coalesce(sum(cashback_paise),0) from conversions where user_id = $1 and status = 'confirmed')::bigint + (select coalesce(sum(sharer_paise),0) from conversions where sharer_id = $1 and status = 'confirmed')::bigint as n`, [u.id]),
     ]);
     // A friend's order amount is their business, not the sharer's.
-    for (const v of conversions) if (v.role === "sharer") { v.amountPaise = 0; v.refundedPaise = 0; v.orderRef = ""; }
+    for (const v of conversions) if (v.role === "sharer") { v.amountPaise = 0; v.refundedPaise = 0; v.orderRef = ""; v.checking = false; }
     return { pendingPaise, availablePaise, earnedPaise: e.n, minPayoutPaise: config.minPayoutPaise, conversions, payouts };
+  });
+  app.post("/v1/orders/:id/dispute", perPerson(10), async (req) => {
+    const u = await requireUser(req);
+    await disputeOrder(u.id, Id.parse(req.params).id, z.object({ amountPaise: z.number().int().positive("Enter what you paid.").max(1e9).optional(), note: z.string().trim().min(5, "Tell us what happened.").max(300), paymentRef: z.string().trim().max(40, "That reference is too long.").optional() }).parse(req.body));
+    return { ok: true };
   });
   app.post("/v1/payouts", perPerson(10), async (req) => {
     const { user: u } = await requireConfirmed(req);

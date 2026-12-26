@@ -5,7 +5,7 @@ import { checkReceipts, deliverPush } from "./push";
 import { checkHealth } from "./connect/engine";
 import { checkPayouts, checkTopups, sendPayouts } from "./money";
 import { checkBooks, clear, raise, selfCheck, sendAlerts } from "./ops";
-import { askChatBuyers, settleOverdue } from "./missing";
+import { askChatBuyers, settleOverdue, watchSellers } from "./missing";
 import { confirmDue } from "./rewards";
 
 /** Ranking: orders count far more than clicks, and new offers get a lift that fades over two weeks. */
@@ -37,7 +37,7 @@ const JOBS: [name: string, everySeconds: number, run: () => Promise<unknown>][] 
   ["whatsapp", 5, drain(() => deliverWhatsapp())], ["push", 1, drain(() => deliverPush())], ["push receipts", 300, () => checkReceipts()],
   ["store health", 60, drain(() => checkHealth())], ["missing orders", 60, drain(() => settleOverdue())], ["ask chat buyers", 600, drain(() => askChatBuyers())],
   ["release cashback", 30, drain(confirmDue)], ["send withdrawals", 10, drain(() => sendPayouts())], ["check withdrawals", 300, checkPayouts], ["check top-ups", 60, checkTopups],
-  ["alerts", 30, () => sendAlerts()], ["self check", 300, selfCheck], ["check the books", 3600, checkBooks], ["ranking", 300, refreshScores], ["tidy", 3600, tidy],
+  ["alerts", 30, () => sendAlerts()], ["self check", 300, selfCheck], ["watch sellers", 3600, watchSellers], ["check the books", 3600, checkBooks], ["ranking", 300, refreshScores], ["tidy", 3600, tidy],
 ];
 /** Each job has its own loop, so a slow or failing one never holds up the rest. */
 export function startWorker(log: { error: (o: unknown, m: string) => void }) {

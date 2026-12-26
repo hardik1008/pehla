@@ -22,7 +22,9 @@ The seller answers yes or no in the studio, or with a button on WhatsApp if they
 
 A person decides instead of the clock when the shopper has already won three times by silence in 90 days, or when the same shopper has a similar order from that seller in the last week.
 
-**What this doesn't stop:** a seller who enters a low amount before the shopper reports, or marks a real order as returned. The shopper is told and has to write to us.
+**When the seller gets it wrong.** If a seller enters too little, or marks a real order as returned, the shopper opens that order in the wallet and asks us to check. The cashback waits while we look. If we agree, the same order is put right at the rate it had, and the seller can't undo it. Each order gets one look, within 30 days and before its cashback unlocks.
+
+**Sellers who keep getting it wrong.** The team gets an alert when, in 90 days, we sided with the shopper twice, the seller left three claims unanswered, or half of six or more orders came back. The store's page in the admin app shows the counts. Suspending is always a person's decision.
 
 ## Own website
 Save `pehla_click` in a first-party cookie for 30 days and copy it onto the order at checkout. When payment succeeds, call us from your **server**. Founders see this guide at `/connect-guide`.

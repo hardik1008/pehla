@@ -12,7 +12,7 @@ import { signBody } from "../src/crypto";
 import { pool, q } from "../src/db";
 import { migrate } from "../src/migrate";
 import { deliverWhatsapp } from "../src/events";
-import { askChatBuyers, settleOverdue } from "../src/missing";
+import { askChatBuyers, settleOverdue, watchSellers } from "../src/missing";
 import { confirmDue } from "../src/rewards";
 import { clearFeedCache } from "../src/feed-cache";
 
@@ -289,6 +289,47 @@ test("chat order: we ask the shopper once the next day, unless it's already sort
   await askChatBuyers(); expect(await asked(a)).toBe(0); // too soon
   await pool.query("update clicks set created_at = created_at - interval '1 day' where id = any($1)", [[old.click, last.click, told.click]]);
   await Promise.all([askChatBuyers(), askChatBuyers()]); while (await askChatBuyers()); expect([await asked(a), await asked(b), await asked(c)]).toEqual([1, 0, 0]);
+});
+
+const orderOf = async (click: string) => (await q(pool, "select * from conversions where click_id = $1 order by created_at limit 1", [click]))[0];
+const dispute = (me: Me, id: string, body: object = {}) => me.call("POST", `/v1/orders/${id}/dispute`, { note: "I still have it.", ...body });
+const settle = (id: string, approve = true) => admin.call("POST", `/v1/admin/missing/${id}`, approve ? { approve } : { approve, reason: "The seller sent proof." });
+test("dispute: an order wrongly marked returned comes back once, and the seller can't undo it", async () => {
+  await chatShop(); const me = await login(), v = await visitChat(me); await typeIn(v.code, 500_00); const { id } = await orderOf(v.click), cancel = () => founder.call("POST", `/v1/studio/orders/${id}/cancel`, {});
+  await cancel(); expect(await pending(me)).toBe(0); expect((await me.call("GET", "/v1/wallet")).json().conversions[0]).toMatchObject({ canDispute: true, checking: false });
+  expect((await dispute(await login(), id)).statusCode).toBe(404); expect((await dispute(me, id, { note: "" })).statusCode).toBe(400);
+  const asked = await Promise.all([1, 2, 3, 4].map(() => dispute(me, id))); expect(asked.map((r) => r.statusCode).sort()).toEqual([200, 409, 409, 409]); await ledgerIsSound();
+  expect((await me.call("GET", "/v1/wallet")).json().conversions[0]).toMatchObject({ canDispute: false, checking: true }); expect((await admin.call("GET", "/v1/admin/queue")).json().missing).toContainEqual(expect.objectContaining({ orderRef: v.code, orderStatus: "reversed", note: "I still have it." }));
+  const m = await claimOf(v.click); expect((await founder.call("POST", `/v1/studio/missing/${m.id}`, { approve: false, reason: "They returned it." })).statusCode).toBe(409);
+  const rs = await Promise.all([settle(m.id), settle(m.id), cancel(), settle(m.id)]); expect(rs.every((r) => r.statusCode < 500)).toBe(true); expect(await pending(me)).toBe(50_00);
+  expect((await cancel()).json().code).toBe("checked"); expect(await pending(me)).toBe(50_00); expect((await dispute(me, id)).json().code).toBe("no_dispute"); await ledgerIsSound();
+  await pool.query("update conversions set confirm_at = now() - interval '1 hour' where id = $1", [id]); await confirmDue(); expect((await me.call("GET", "/v1/wallet")).json()).toMatchObject({ pendingPaise: 0, availablePaise: 50_00 }); await ledgerIsSound();
+});
+test("dispute: a low amount waits for our team, then is topped up to what was paid", async () => {
+  await chatShop(); const me = await login(), v = await visitChat(me); await typeIn(v.code, 100_00); const { id } = await orderOf(v.click); expect(await pending(me)).toBe(10_00);
+  expect((await dispute(me, id)).statusCode).toBe(400); expect((await dispute(me, id, { amountPaise: 90_00 })).statusCode).toBe(400); expect((await dispute(me, id, { amountPaise: 500_00 })).statusCode).toBe(200);
+  await pool.query("update conversions set confirm_at = now() - interval '1 hour' where id = $1", [id]); await confirmDue(); expect(await pending(me)).toBe(10_00); // held while we look
+  await settle((await claimOf(v.click)).id); expect(await pending(me)).toBe(50_00); expect(await orderOf(v.click)).toMatchObject({ amount_paise: 500_00, status: "pending" }); await ledgerIsSound();
+  await confirmDue(); expect((await me.call("GET", "/v1/wallet")).json()).toMatchObject({ pendingPaise: 0, availablePaise: 50_00 });
+  const w = await visitChat(me); await typeIn(w.code, 100_00); await dispute(me, (await orderOf(w.click)).id, { amountPaise: 500_00 }); await settle((await claimOf(w.click)).id, false); expect(await pending(me)).toBe(10_00); expect((await dispute(me, (await orderOf(w.click)).id, { amountPaise: 500_00 })).statusCode).toBe(409); await ledgerIsSound();
+});
+test("dispute: a seller who puts it right themselves can't be charged twice", async () => {
+  await chatShop(); const me = await login(), v = await visitChat(me); await typeIn(v.code, 500_00); const first = (await orderOf(v.click)).id; await founder.call("POST", `/v1/studio/orders/${first}/cancel`, {}); await dispute(me, first); const m = await claimOf(v.click);
+  await Promise.all([typeIn(v.code, 500_00), settle(m.id)]); await settle(m.id); await ledgerIsSound();
+  expect(await pending(me)).toBe(50_00); expect((await claimOf(v.click)).status).toBe("approved"); expect(await q(pool, "select 1 from conversions where click_id = $1 and status <> 'reversed'", [v.click])).toHaveLength(1);
+});
+test("dispute: orders a store reports by itself can't be disputed", async () => {
+  await certifyShopify(); const me = await login(), click = clickIn((await shop(me)).url); await paid(1, click); expect((await me.call("GET", "/v1/wallet")).json().conversions[0].canDispute).toBe(false);
+  expect((await dispute(me, (await orderOf(click)).id, { amountPaise: 900_00 })).json().code).toBe("no_dispute");
+});
+test("sellers who keep getting it wrong are brought to the team, once for each new problem", async () => {
+  await chatShop(); const me = await login(), alerts = () => q(pool, "select detail from alerts where key like $1", [`seller:${brandId}:%`]);
+  for (let i = 0; i < 3; i++) {
+    const v = await visitChat(me); await typeIn(v.code, 500_00 + i); const { id } = await orderOf(v.click); await founder.call("POST", `/v1/studio/orders/${id}/cancel`, {}); await dispute(me, id); await settle((await claimOf(v.click)).id);
+    await watchSellers(); await watchSellers(); expect(await alerts()).toHaveLength(i); // the first time could be a mistake
+    if (i === 1) { await pool.query("update alerts set resolved_at = now() where key like 'seller:%'"); await watchSellers(); expect(await q(pool, "select 1 from alerts where key like 'seller:%' and resolved_at is null")).toEqual([]); }
+  }
+  expect((await admin.call("GET", `/v1/admin/brands/${brandId}/record`)).json()).toEqual({ orders: 3, returned: 0, refused: 0, silent: 0, overruled: 3 }); expect((await founder.call("GET", `/v1/admin/brands/${brandId}/record`)).statusCode).toBe(403);
 });
 
 // ---------- Customers, reviews, photos, leaving ----------

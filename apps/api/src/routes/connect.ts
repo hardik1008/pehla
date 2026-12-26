@@ -9,7 +9,7 @@ import { safeFetch } from "../connect/safe-fetch";
 import { sha256 } from "../crypto";
 import { pool, q, tx } from "../db";
 import { bad, conflict, HttpError, notFound } from "../errors";
-import { decideMissing } from "../missing";
+import { decideMissing, sellerRecord } from "../missing";
 import { categoryId } from "./public";
 import { clearFeedCache } from "../feed-cache";
 import { link, myBrand } from "./studio";
@@ -132,6 +132,7 @@ export async function connectRoutes(app: FastifyInstance) {
     return { id, slug, ...(await setUp(id, "network", settings)) };
   });
   app.get("/v1/admin/brands/:id/connect", async (req) => { await requireAdmin(req); return { connection: await getConnection(Id.parse(req.params).id) }; });
+  app.get("/v1/admin/brands/:id/record", async (req) => { await requireAdmin(req); return sellerRecord(Id.parse(req.params).id); });
   app.post("/v1/admin/brands/:id/connect/test", async (req) => {
     const admin = await requireAdmin(req), { id } = Id.parse(req.params); await mayVisit(req, admin.id);
     const [b] = await q(pool, "select * from brands where id = $1", [id]);

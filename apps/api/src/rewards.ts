@@ -62,6 +62,7 @@ export async function recordOrder(brandId: string, input: { clickId: string; ord
     // A chat seller types the amount themselves. Typing a much smaller one mustn't quietly settle what the customer says they paid.
     const said = how.source === "manual" && waiting.find((m) => input.amountPaise < m.amount_paise * 0.7);
     if (said) throw conflict("amount_differs", `Your customer says they paid ${inr(said.amount_paise)}. If that’s wrong, answer No to their order and say why.`);
+    if (how.source === "manual" && (await q(c, "select 1 from conversions where click_id = $1 and checked_at is not null", [k.id])).length) throw conflict("checked", "Our team has already checked this order, so it can’t be entered again.");
     await lockOrder(c, brandId, input.orderId);
     const existing = async () => {
       const [old] = await q(c, "select id, status, amount_paise, click_id from conversions where brand_id = $1 and external_id = $2", [brandId, input.orderId]);
@@ -178,6 +179,7 @@ export async function reverseOrder(brandId: string, orderId: string, how: Return
     const [v] = await q(c, "select v.*, b.name from conversions v join brands b on b.id = v.brand_id where v.brand_id = $1 and v.external_id = $2 for update of v", [brandId, orderId]);
     if (!v) return early(c, brandId, orderId, how);
     if (v.status === "reversed") return { id: v.id, status: "reversed" };
+    if (v.checked_at) throw conflict("checked", "Our team has checked this order, so it can’t be changed here. Write to us if something is wrong.");
     if (v.status === "confirmed") throw conflict("already_confirmed", "The return window has closed and the cashback was released.");
     const cost = v.cashback_paise + v.sharer_paise + v.platform_paise;
     await c.query("update conversions set status = 'reversed' where id = $1", [v.id]);
@@ -195,6 +197,26 @@ export async function reverseOrder(brandId: string, orderId: string, how: Return
   return how.c ? run(how.c) : tx(run);
 }
 
+/**
+ * Our team sided with the shopper about an order a chat seller got wrong. The same order is put right at the rate it had,
+ * so nobody loses a drop price and it can't count twice. `ref` is the dispute. Call with the visit locked.
+ */
+export async function correctOrder(c: PoolClient, id: string, amountPaise: number, ref: string) {
+  const [at] = await q(c, "select brand_id, external_id from conversions where id = $1", [id]);
+  await lockOrder(c, at.brand_id, at.external_id);
+  const [v] = await q(c, "select v.*, b.name, b.owner_id, k.sharer_bps, k.platform_bps, k.order_cap_paise from conversions v join brands b on b.id = v.brand_id join clicks k on k.id = v.click_id where v.id = $1 for update of v", [id]);
+  if (v.status === "confirmed") throw conflict("already_confirmed", "The return window has closed and the cashback was released.");
+  if ((await q(c, "select 1 from conversions where click_id = $1 and id <> $2 and status <> 'reversed'", [v.click_id, id])).length) throw conflict("entered_again", "The seller has entered this order again, so approving it would pay twice. Decline it and tell the shopper.");
+  const s = splitOrder(amountPaise, { userBps: v.user_bps, sharerBps: v.sharer_bps, platformBps: v.platform_bps, orderCapPaise: v.order_cap_paise });
+  const had = v.status === "reversed" ? { cashback: 0, sharer: 0, platform: 0 } : { cashback: v.cashback_paise, sharer: v.sharer_paise, platform: v.platform_paise };
+  const more = { cashback: s.cashback - had.cashback, sharer: s.sharer - had.sharer, platform: s.platform - had.platform }, cost = more.cashback + more.sharer + more.platform;
+  await c.query("update conversions set status = 'pending', amount_paise = $2, refunded_paise = 0, cashback_paise = $3, sharer_paise = $4, platform_paise = $5, checked_at = now(), confirm_at = greatest(confirm_at, now()) where id = $1", [id, amountPaise, s.cashback, s.sharer, s.platform]);
+  await post(c, `correct:${ref}`, [{ kind: "brand_funds", owner: v.brand_id, amount: -cost }, { kind: "user_pending", owner: v.user_id, amount: more.cashback }, { kind: "user_pending", owner: v.sharer_id, amount: more.sharer }, { kind: "platform_pending", amount: more.platform }]);
+  await c.query("update offers set spent_paise = spent_paise + $2 where id = $1", [v.offer_id, cost]);
+  await emit(c, "order.corrected", ref, v.user_id, { brand: v.name, paise: s.cashback, code: v.external_id, seller: false });
+  await emit(c, "order.corrected", `${ref}:seller`, v.owner_id, { brand: v.name, paise: amountPaise, code: v.external_id, seller: true });
+}
+
 /** Releases cashback whose return window has passed. Many workers can run this at once. */
 export async function confirmDue(limit = 200): Promise<number> {
   return tx(async (c) => {
@@ -202,6 +224,7 @@ export async function confirmDue(limit = 200): Promise<number> {
     const due = await q(c, `
       select v.*, b.name from conversions v join brands b on b.id = v.brand_id join accounts a on a.kind = 'brand_funds' and a.owner_id = v.brand_id
       where v.status = 'pending' and v.confirm_at <= now() and a.balance_paise >= 0
+        and not exists (select 1 from missing_orders m where m.conversion_id = v.id and m.status = 'escalated') -- our team is still looking
       order by v.confirm_at limit $1 for update of v skip locked`, [limit]);
     // Concurrent batches can't deadlock if each takes everything it needs up front, in one order: new wallets, then all wallets.
     // This must come after picking the orders. One that came due in between would have its wallet made or locked too late.

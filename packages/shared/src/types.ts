@@ -25,7 +25,7 @@ export type ConnectMethod = "api" | "shopify" | "woocommerce" | "network" | "man
 export type Connection = { method: ConnectMethod; status: "setup" | "live" | "failing"; problem: string | null; settings: Record<string, string>; testCode: string | null; testStarted: boolean; lastOrderAt: string | null; endpoint: string | null; steps: { id: "link" | "order" | "repeat" | "return"; done: boolean; note: string | null }[]; log: { id: string; source: string; outcome: "recorded" | "repeat" | "returned" | "test" | "ignored" | "rejected"; orderRef: string | null; reason: string | null; at: string }[] };
 export type StudioOrders = { orders: { id: string; orderRef: string; amountPaise: number; refundedPaise: number; costPaise: number; status: "pending" | "confirmed" | "reversed"; source: string; createdAt: string; confirmAt: string; number: number | null }[]; missing: { id: string; orderRef: string; amountPaise: number; decideBy: string; createdAt: string; clickedAt: string; chat: boolean; paymentRef: string | null }[] };
 export type Business = { orders: number; salesPaise: number; cashbackPaise: number; feesPaise: number; buyers: number; tracked: number; repeatBuyers: number; buyersEver: number; storesLive: number; storesFailing: number; people: number; weeks: { week: string; salesPaise: number; buyers: number }[] };
-export type Conversion = { id: string; brandName: string; brandSlug: string; amountPaise: number; rewardPaise: number; role: "buyer" | "sharer"; status: "pending" | "confirmed" | "reversed"; confirmAt: string; createdAt: string; clickedAt: string; refundedPaise: number; orderRef: string };
+export type Conversion = { id: string; brandName: string; brandSlug: string; amountPaise: number; rewardPaise: number; role: "buyer" | "sharer"; status: "pending" | "confirmed" | "reversed"; confirmAt: string; createdAt: string; clickedAt: string; refundedPaise: number; orderRef: string; /** A chat seller typed it in, so the shopper may ask us to check it. */ canDispute: boolean; checking: boolean };
 export type Payout = { id: string; amountPaise: number; upi: string; status: "requested" | "paid" | "failed"; createdAt: string };
 /** Why a person looks at a withdrawal before it's sent. */
 export const PAYOUT_FLAGS = { shared_upi: "Another account uses this UPI ID", large: "Large amount for one day", returns: "Half or more of their orders were returned", reports: "Three or more missing orders were approved without the store’s answer", sharing: "Sharing rewards come from only one or two people", blocked: "This account was blocked" } as const;
@@ -67,7 +67,7 @@ export type Studio = {
 };
 export type AdminQueue = {
   brands: (Brand & { status: string; ownerEmail: string | null; fundsPaise: number; kind: "startup" | "partner"; creditPaise: number; connection: "setup" | "live" | "failing" | null; problem: string | null })[];
-  missing: { id: string; brandName: string; orderRef: string; amountPaise: number; reason: string | null; createdAt: string; clickedAt: string; paymentRef: string | null; reports: number }[];
+  missing: { id: string; brandName: string; orderRef: string; amountPaise: number; reason: string | null; createdAt: string; clickedAt: string; paymentRef: string | null; reports: number; /** Set when the shopper questions an order we already have. */ note: string | null; orderStatus: string | null; orderPaise: number | null }[];
   offers: { id: string; title: string; brandName: string; landingUrl: string; memberBps: number; publicBps: number; sharerBps: number; budgetPaise: number }[];
   payouts: (Payout & { email: string; stage: "review" | "queued" | "sent" | "stuck"; flags: PayoutFlag[]; problem: string | null })[];
   payoutMode: "manual" | "auto" | "paused";
@@ -76,6 +76,7 @@ export type AdminQueue = {
   revenuePaise: number;
   deadDeliveries: number;
 };
+export type SellerRecord = { orders: number; returned: number; refused: number; silent: number; overruled: number };
 export type AdminPerson = { id: string; email: string | null; phone: string | null; role: "user" | "admin"; isMember: boolean; createdAt: string; blockedAt: string | null; blockReason: string | null; availablePaise: number; pendingPaise: number; orders: number; returned: number; reports: number; brand: string | null };
 export type AdminReview = { id: string; brandName: string; brandSlug: string; rating: number; body: string; reply: string | null; hidden: boolean; createdAt: string };
 export type AuditEntry = { id: string; who: string | null; action: string; detail: Record<string, unknown> | null; at: string; what: string | null };
