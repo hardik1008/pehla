@@ -1,5 +1,5 @@
 import type { FastifyInstance } from "fastify";
-import type { Growth } from "@pehla/shared";
+import type { Growth } from "@cashvapas/shared";
 import { z } from "zod";
 import { requireAdmin, requireAdminConfirmed } from "../auth";
 import { pool, q, tx } from "../db";
@@ -8,7 +8,7 @@ const REAL = "v.status <> 'reversed' and v.user_id is not null and v.user_id is 
 const IST = "at time zone 'Asia/Kolkata'";
 const EXPORTS = {
   // Fees per startup, for invoices. Released fees only, because pending ones can still be returned.
-  fees: `select b.name startup, 'Order fees' item, sum(e.amount_paise) / 100.0 rupees from entries e join accounts a on a.id = e.account_id and a.kind = 'platform_revenue' join journals j on j.id = e.journal_id join conversions v on j.ref = 'confirm:' || v.id join brands b on b.id = v.brand_id where j.created_at >= $1 and j.created_at < $2 group by b.id, b.name
+  fees: `select b.name startup, case b.kind when 'partner' then 'Commission kept' else 'Order fees' end item, sum(e.amount_paise) / 100.0 rupees from entries e join accounts a on a.id = e.account_id and a.kind = 'platform_revenue' join journals j on j.id = e.journal_id join conversions v on j.ref = 'confirm:' || v.id join brands b on b.id = v.brand_id where j.created_at >= $1 and j.created_at < $2 group by b.id, b.name, b.kind
     union all select b.name, 'Sponsored places', sum(p.amount_paise) / 100.0 from promotions p join offers o on o.id = p.offer_id join brands b on b.id = o.brand_id where p.starts_at >= $1 and p.starts_at < $2 group by b.id, b.name order by 1, 2`,
   topups: `select t.paid_at ${IST} paid_at, b.name startup, t.amount_paise / 100.0 rupees, t.fee_paise / 100.0 gateway_fee, t.returned_paise / 100.0 taken_back, t.payment_id from topups t join brands b on b.id = t.brand_id where t.status = 'paid' and t.paid_at >= $1 and t.paid_at < $2 order by 1`,
   withdrawals: `select p.settled_at ${IST} paid_at, p.user_id account, p.upi, p.amount_paise / 100.0 rupees, p.fee_paise / 100.0 transfer_fee, p.reference bank_reference from payouts p where p.status = 'paid' and p.settled_at >= $1 and p.settled_at < $2 order by 1`,
@@ -27,7 +27,7 @@ export async function growthRoutes(app: FastifyInstance) {
     const admin = await requireAdminConfirmed(req), p = z.object({ what: z.enum(["fees", "topups", "withdrawals"]), month: z.string().regex(/^20\d\d-(0[1-9]|1[0-2])$/, "Choose a month.") }).parse(req.query);
     const from = new Date(`${p.month}-01T00:00:00+05:30`), [y, m] = p.month.split("-").map(Number) as [number, number], to = new Date(`${m === 12 ? y + 1 : y}-${String((m % 12) + 1).padStart(2, "0")}-01T00:00:00+05:30`);
     const r = await tx(async (c) => { await c.query("set local statement_timeout = '30s'"); await c.query("insert into audit_log (actor_id, action, target, data) values ($1,'money.exported',$2,$3)", [admin.id, p.what, { month: p.month }]); return c.query(EXPORTS[p.what], [from, to]); });
-    return { name: `pehla-${p.what}-${p.month}.csv`, csv: [r.fields.map((f) => f.name), ...r.rows.map((x) => r.fields.map((f) => x[f.name]))].map((l) => l.map(cell).join(",")).join("\r\n") };
+    return { name: `cashvapas-${p.what}-${p.month}.csv`, csv: [r.fields.map((f) => f.name), ...r.rows.map((x) => r.fields.map((f) => x[f.name]))].map((l) => l.map(cell).join(",")).join("\r\n") };
   });
 }
 async function growth(): Promise<Growth> {

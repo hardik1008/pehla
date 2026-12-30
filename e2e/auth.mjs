@@ -1,7 +1,7 @@
 // Signs up by phone, adds a real passkey (virtual fingerprint reader), confirms a change with it, signs out and back in with it.
 import { createRequire } from "node:module"; import { execFileSync } from "node:child_process";
 const { chromium } = createRequire(import.meta.url)("playwright");
-const base = process.env.BASE_URL ?? "http://localhost:3000", dir = process.argv[2], errors = [], db = process.env.DATABASE_URL ?? "postgres://postgres@localhost:5432/pehla";
+const base = process.env.BASE_URL ?? "http://localhost:3000", dir = process.argv[2], errors = [], db = process.env.DATABASE_URL ?? "postgres://postgres@localhost:5432/cashvapas";
 const sql = (q) => execFileSync("psql", [db, "-Atc", q]).toString().trim();
 const browser = await chromium.launch({ channel: "chromium" }), ctx = await browser.newContext({ viewport: { width: 1280, height: 860 } }), page = await ctx.newPage(); page.setDefaultTimeout(8000);
 page.on("pageerror", (e) => errors.push(e.message)); page.on("console", (m) => m.type() === "error" && !/403/.test(m.text()) && errors.push(m.text())); page.on("dialog", (d) => d.accept());

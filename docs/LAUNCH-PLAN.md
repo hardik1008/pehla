@@ -40,7 +40,7 @@ The targets are ours, not an industry standard. The 60-day number needs buyers w
 **Stop and rethink if** fewer than 15% of buyers come back, or startups won't pay in a second time. More features won't fix either.
 
 ## Step 3: fix the business model
-In the Base version of the financial model, Pehla never has a month without a loss in three years. The fee is the main reason. These figures use the model's Base inputs for one mature campus, about 842 orders of ₹600 a month:
+In the Base version of the financial model, Cashvapas never has a month without a loss in three years. The fee is the main reason. These figures use the model's Base inputs for one mature campus, about 842 orders of ₹600 a month:
 
 | Our fee | Startup pays on ₹600 | We keep per order | We keep per campus a month | Campuses needed to cover the year-3 team |
 |---|---|---|---|---|

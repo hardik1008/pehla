@@ -1,5 +1,5 @@
 import "server-only";
-import { createClient } from "@pehla/shared";
+import { createClient } from "@cashvapas/shared";
 const key = process.env.INTERNAL_KEY;
 /** Server client for public pages. Never sends user data; results are shared for 15 seconds. */
 export const serverApi = createClient({

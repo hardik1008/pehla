@@ -1,5 +1,5 @@
 import type { PoolClient } from "pg";
-import type { PayoutFlag } from "@pehla/shared";
+import type { PayoutFlag } from "@cashvapas/shared";
 import { config } from "./config";
 import { pool, q, tx } from "./db";
 import { bad, conflict, HttpError, notFound } from "./errors";
@@ -12,12 +12,12 @@ import { clearFeedCache } from "./feed-cache";
 
 // ---------- Top-ups ----------
 export async function startTopup(brandId: string, userId: string, amount: number): Promise<{ id: string; url: string }> {
-  if (!topupsOn) throw conflict("no_topups", "Online top-ups aren’t switched on yet. Contact the Pehla team.");
+  if (!topupsOn) throw conflict("no_topups", "Online top-ups aren’t switched on yet. Contact the Cashvapas team.");
   const [b] = await q(pool, "select name from brands where id = $1", [brandId]);
   const [t] = await q(pool, "insert into topups (brand_id, user_id, amount_paise) values ($1,$2,$3) returning id", [brandId, userId, amount]);
   try {
     const l = await razorpay("POST", "/payment_links", JSON.stringify({
-      amount, currency: "INR", accept_partial: false, expire_by: Math.floor(Date.now() / 1000) + 3600, reference_id: t.id, description: "Funds for your startup on Pehla",
+      amount, currency: "INR", accept_partial: false, expire_by: Math.floor(Date.now() / 1000) + 3600, reference_id: t.id, description: "Funds for your startup on Cashvapas",
       customer: { name: b.name }, notify: { sms: false, email: false }, reminder_enable: false, callback_url: `${config.WEB_ORIGIN}/studio?topup=${t.id}`, callback_method: "get" }));
     await pool.query("update topups set link_id = $2 where id = $1", [t.id, l.id]);
     return { id: t.id, url: l.short_url };
@@ -125,8 +125,8 @@ export async function sendPayouts(limit = 5): Promise<number> {
     if (p.old) return stuck(p.id, "We tried for most of a day without a clear answer. Look it up at Razorpay by its reference before paying it.");
     // Must be exactly the same every time, or their protection against paying twice refuses it.
     const body = JSON.stringify({ account_number: config.RAZORPAYX_ACCOUNT, amount: p.amount_paise, currency: "INR", mode: "UPI", purpose: "cashback",
-      fund_account: { account_type: "vpa", vpa: { address: p.upi }, contact: { name: "Pehla shopper", type: "customer", reference_id: p.user_id } },
-      queue_if_low_balance: true, reference_id: p.id, narration: "Pehla cashback" });
+      fund_account: { account_type: "vpa", vpa: { address: p.upi }, contact: { name: "Cashvapas shopper", type: "customer", reference_id: p.user_id } },
+      queue_if_low_balance: true, reference_id: p.id, narration: "Cashvapas cashback" });
     try {
       const r = await razorpay("POST", "/payouts", body, { "X-Payout-Idempotency": p.id });
       await payoutNews({ ...r, reference_id: p.id });

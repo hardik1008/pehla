@@ -1,8 +1,8 @@
 import type { PoolClient } from "pg";
 import { q, type Db } from "./db";
-export type Kind = "user_pending" | "user_available" | "brand_funds" | "platform_pending" | "platform_revenue" | "payout_clearing" | "external";
+export type Kind = "user_pending" | "user_available" | "points_pending" | "points_available" | "brand_funds" | "platform_pending" | "platform_revenue" | "payout_clearing" | "gift_clearing" | "external";
 export type Posting = { kind: Kind; owner?: string | null; amount: number };
-const CACHED = new Set<Kind>(["user_pending", "user_available", "brand_funds"]);
+const CACHED = new Set<Kind>(["user_pending", "user_available", "points_pending", "points_available", "brand_funds"]);
 
 /** Posts one balanced journal. `ref` makes it exactly-once: a repeat returns false and changes nothing. */
 export async function post(c: PoolClient, ref: string, postings: Posting[]): Promise<boolean> {

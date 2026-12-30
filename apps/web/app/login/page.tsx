@@ -1,11 +1,11 @@
 "use client";
-import type { CodeSent, User } from "@pehla/shared";
+import type { CodeSent, User } from "@cashvapas/shared";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import { CodeInput } from "@pehla/web-ui/form";
-import { useUser } from "@pehla/web-ui/user";
-import { api } from "@pehla/web-ui/api";
-import { passkeySignIn, passkeysWork } from "@pehla/web-ui/passkey";
+import { CodeInput } from "@cashvapas/web-ui/form";
+import { useUser } from "@cashvapas/web-ui/user";
+import { api } from "@cashvapas/web-ui/api";
+import { passkeySignIn, passkeysWork } from "@cashvapas/web-ui/passkey";
 /** Only same-site paths, so a crafted link can't send people elsewhere after sign-in. */
 function nextPath() {
   const raw = new URLSearchParams(location.search).get("next") ?? "/";
@@ -29,7 +29,7 @@ export default function Login() {
     {sent ? <CodeInput value={code} onChange={setCode} dev={sent.devCode} /> : <>
       {phoneLogin && <div className="tabs" role="group" aria-label="How to sign in">{(["phone", "email"] as const).map((w) => <button key={w} type="button" aria-pressed={by === w} onClick={() => { setBy(w); setError(""); }}>{w === "phone" ? "WhatsApp" : "Email"}</button>)}</div>}
       {phone ? <><label htmlFor="phone">Mobile number</label><div className="phone"><span>+91</span><input id="phone" type="tel" required autoComplete="tel-national" inputMode="tel" maxLength={16} value={who.phone} onChange={(e) => setWho({ ...who, phone: e.target.value })} /></div>
-        <label className="agree"><input type="checkbox" checked={agree} onChange={(e) => setAgree(e.target.checked)} /><span>Send me cashback, withdrawal and drop updates from Pehla on WhatsApp. I can stop any time.</span></label></>
+        <label className="agree"><input type="checkbox" checked={agree} onChange={(e) => setAgree(e.target.checked)} /><span>Send me cashback, withdrawal and drop updates from Cashvapas on WhatsApp. I can stop any time.</span></label></>
         : <><label htmlFor="email">Email</label><input id="email" type="email" required autoComplete="email" value={who.email} onChange={(e) => setWho({ ...who, email: e.target.value })} /></>}</>}
     {error && <p role="alert" className="error">{error}</p>}
     <button className="btn big" disabled={busy}>{busy ? "One moment…" : sent ? "Sign in" : phone ? "Send code on WhatsApp" : "Email me a code"}</button>

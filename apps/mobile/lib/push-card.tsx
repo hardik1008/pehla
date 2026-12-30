@@ -1,4 +1,4 @@
-import { PUSH_TOPICS, type PushSettings } from "@pehla/shared";
+import { PUSH_TOPICS, type PushSettings } from "@cashvapas/shared";
 import { useEffect, useState } from "react";
 import { AppState, Linking, Switch, View } from "react-native";
 import { api } from "./api";
@@ -16,7 +16,7 @@ export function PushCard() {
   const run = async (f: () => Promise<unknown>) => { setBusy(true); setMsg(""); try { await f(); } catch (e) { setMsg((e as Error).message); } finally { setBusy(false); } };
   return <View style={{ backgroundColor: color.wash, borderRadius: 20, padding: 18, gap: 12 }}><Text v="h2">{state === "on" ? "Notifications are on" : "Hear it first"}</Text>
     {state === "off" && <><Text>Get a notification when cashback unlocks, a withdrawal is paid or a drop is about to start.</Text><Button title="Turn on notifications" busy={busy} onPress={() => run(async () => setState(await enablePush()))} /></>}
-    {state === "blocked" && <><Text>Notifications are off for Pehla in your phone’s settings.</Text><Button title="Open settings" onPress={() => Linking.openSettings()} /></>}
+    {state === "blocked" && <><Text>Notifications are off for Cashvapas in your phone’s settings.</Text><Button title="Open settings" onPress={() => Linking.openSettings()} /></>}
     {state === "unsupported" && <Text>This version of the app can’t show notifications. We’ll still email you the important ones.</Text>}
     {state === "on" && <><Text v="soft">Everything except drops and failed withdrawals waits until 8am if it happens at night.</Text>
       {PUSH_TOPICS.map((t) => { const on = !s.muted.includes(t.id); return <View key={t.id} style={{ flexDirection: "row", alignItems: "center", gap: 12, minHeight: 48 }}><View style={{ flex: 1 }}><Text v="semi">{t.name}</Text><Text v="soft">{t.about}</Text></View>

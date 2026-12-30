@@ -1,5 +1,5 @@
 "use client";
-import type { Brand } from "@pehla/shared";
+import type { Brand } from "@cashvapas/shared";
 import { useState } from "react";
 import { imageUrl, Label } from "@/components/ui";
 export function Shots({ brand: b }: { brand: Brand }) {

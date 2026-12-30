@@ -1,7 +1,7 @@
 # Turning on push notifications
 
 ## Browsers
-1. Run `pnpm --filter @pehla/api push-keys` once.
+1. Run `pnpm --filter @cashvapas/api push-keys` once.
 2. Put the pair in the API's environment as `VAPID_PUBLIC_KEY` and `VAPID_PRIVATE_KEY`, and set `WEB_PUSH_CONTACT` to `mailto:` and your address.
 3. Use HTTPS. Browsers only allow push there, or on localhost.
 4. Let the API reach `fcm.googleapis.com`, `updates.push.services.mozilla.com`, `*.push.apple.com` and `*.notify.windows.com`.

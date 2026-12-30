@@ -1,4 +1,4 @@
-import type { CodeSent } from "@pehla/shared";
+import type { CodeSent } from "@cashvapas/shared";
 import { router } from "expo-router";
 import { useState } from "react";
 import { KeyboardAvoidingView, Platform, ScrollView } from "react-native";

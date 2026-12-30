@@ -40,13 +40,13 @@ async function open(method = "api", funds = 100_000_00): Promise<Shop> {
   return { founder, brandId, offerId, secret };
 }
 beforeEach(async () => { s = await open(); });
-const visit = async (me: Me, ref?: string, shop = s) => new URL((await me.call("POST", "/v1/clicks", { offerId: shop.offerId, ref })).json().url).searchParams.get("pehla_click")!;
+const visit = async (me: Me, ref?: string, shop = s) => new URL((await me.call("POST", "/v1/clicks", { offerId: shop.offerId, ref })).json().url).searchParams.get("cashvapas_click")!;
 function api(url: string, body: object, shop = s) {
   const payload = JSON.stringify(body), ts = String(Math.floor(Date.now() / 1000));
-  return app.inject({ method: "POST", url, payload, remoteAddress: "10.200.0.1", headers: { "content-type": "application/json", "x-pehla-brand": shop.brandId, "x-pehla-timestamp": ts, "x-pehla-signature": signBody(shop.secret, ts, payload) } });
+  return app.inject({ method: "POST", url, payload, remoteAddress: "10.200.0.1", headers: { "content-type": "application/json", "x-cashvapas-brand": shop.brandId, "x-cashvapas-timestamp": ts, "x-cashvapas-signature": signBody(shop.secret, ts, payload) } });
 }
 const shopify = (topic: string, body: object) => { const payload = JSON.stringify(body); return app.inject({ method: "POST", url: `/v1/hooks/${s.brandId}`, payload, headers: { "content-type": "application/json", "x-shopify-topic": topic, "x-shopify-hmac-sha256": createHmac("sha256", s.secret).update(payload).digest("base64") } }); };
-const paid = (id: number, click: string, rupees = "500.00") => shopify("orders/paid", { id, currency: "INR", subtotal_price: rupees, landing_site: `/?pehla_click=${click}` });
+const paid = (id: number, click: string, rupees = "500.00") => shopify("orders/paid", { id, currency: "INR", subtotal_price: rupees, landing_site: `/?cashvapas_click=${click}` });
 const refund = (id: number, refundId: number, rupees: number) => shopify("refunds/create", { id: refundId, order_id: id, refund_line_items: [{ subtotal: rupees }] });
 const woo = (body: object) => { const payload = JSON.stringify(body); return app.inject({ method: "POST", url: `/v1/hooks/${s.brandId}`, payload, headers: { "content-type": "application/json", "x-wc-webhook-topic": "order.updated", "x-wc-webhook-signature": createHmac("sha256", s.secret).update(payload).digest("base64") } }); };
 const pending = async (m: Me) => (await m.call("GET", "/v1/wallet")).json().pendingPaise;
@@ -120,7 +120,7 @@ test("a refund or cancellation that overtakes its order still counts", async () 
   for (let i = 0; i < 12; i++) { const c = await visit(me); await Promise.all([paid(50 + i, c), refund(50 + i, 500 + i, 500), paid(50 + i, c)]); }
   expect(await pending(me)).toBe(30_00); await sound();
   // In WooCommerce a failed payment that is tried again is normal, and the later message wins.
-  s = await open("woocommerce"); const o = { id: 9, currency: "INR", total: "500", meta_data: [{ key: "pehla_click", value: await visit(me) }] };
+  s = await open("woocommerce"); const o = { id: 9, currency: "INR", total: "500", meta_data: [{ key: "cashvapas_click", value: await visit(me) }] };
   await woo({ ...o, status: "failed", date_modified_gmt: "2026-01-01T10:00:00" }); await woo({ ...o, status: "processing", date_modified_gmt: "2026-01-01T10:05:00" });
   expect(await pending(me)).toBe(80_00); await sound();
 });
@@ -246,7 +246,7 @@ test("money chaos: thousands of clashing actions, and every paisa still adds up"
   const seen: { shop: Shop; me: Me; click: string }[] = [], orders: { shop: Shop; id: string }[] = [], codes: Record<string, number> = {};
   const note = (what: string, r: { statusCode: number; body: string }) => { codes[r.statusCode] = (codes[r.statusCode] ?? 0) + 1; if (r.statusCode >= 500) throw new Error(`${what}: ${r.statusCode} ${r.body}`); };
   const acts: [number, () => Promise<unknown>][] = [
-    [5, async () => { const me = one(people), shop = one(shops), r = await me.call("POST", rnd(3) ? "/v1/clicks" : `/v1/drops/${(shop as any).drop}/claim`, { offerId: shop.offerId, ref: rnd(2) ? one(people).user.refCode : undefined }); note("visit", r); const click = r.statusCode === 200 && new URL(r.json().url).searchParams.get("pehla_click"); if (click) seen.push({ shop, me, click }); }],
+    [5, async () => { const me = one(people), shop = one(shops), r = await me.call("POST", rnd(3) ? "/v1/clicks" : `/v1/drops/${(shop as any).drop}/claim`, { offerId: shop.offerId, ref: rnd(2) ? one(people).user.refCode : undefined }); note("visit", r); const click = r.statusCode === 200 && new URL(r.json().url).searchParams.get("cashvapas_click"); if (click) seen.push({ shop, me, click }); }],
     [6, async () => { if (!seen.length) return; const v = one(seen), id = rnd(4) || !orders.length ? `o${rnd(1e9)}` : one(orders).id, amountPaise = 1 + rnd(3000_00); orders.push({ shop: v.shop, id }); (await Promise.all([1, 2].map(() => api("/v1/orders", { clickId: v.click, orderId: id, amountPaise }, v.shop)))).forEach((r) => note("order", r)); }],
     [3, async () => { if (!orders.length) return; const o = one(orders); note("refund", await api("/v1/orders/refund", { orderId: o.id, refundId: `r${rnd(300)}`, amountPaise: 1 + rnd(1000_00) }, o.shop)); }],
     [2, async () => { if (!orders.length) return; const o = one(orders); note("cancel", await api("/v1/orders/reverse", { orderId: o.id }, o.shop)); }],
@@ -265,3 +265,10 @@ test("money chaos: thousands of clashing actions, and every paisa still adds up"
   expect(orders.length).toBeGreaterThan(400); expect(codes[200]).toBeGreaterThan(400); await sound();
   expect(await deadlocks() - before).toBe(0);
 }, 90_000);
+test("overlapping drops sent at once leave one, and none of them hang", async () => {
+  for (let round = 0; round < 5; round++) {
+    const at = Date.now() + (40 + round * 2) * 864e5, start = Date.now(), body = { offerId: s.offerId, bps: 6000, slots: 5, startsAt: new Date(at).toISOString(), endsAt: new Date(at + 36e5).toISOString() };
+    const all = await Promise.all(Array.from({ length: 60 }, () => s.founder.call("POST", "/v1/studio/drops", body)));
+    expect(all.map((r) => r.statusCode).sort()).toEqual([200, ...Array(59).fill(409)]); expect(Date.now() - start).toBeLessThan(4000);
+  }
+});

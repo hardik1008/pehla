@@ -1,7 +1,7 @@
 "use client";
-import { inr, type Business } from "@pehla/shared";
-import { api } from "@pehla/web-ui/api";
-import { Bars } from "@pehla/web-ui/bars";
+import { inr, type Business } from "@cashvapas/shared";
+import { api } from "@cashvapas/web-ui/api";
+import { Bars } from "@cashvapas/web-ui/bars";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { when } from "@/components/bits";
@@ -13,7 +13,7 @@ export default function Overview() {
   useEffect(() => { api.business().then(setB, (e) => setError(e.message)); }, []);
   const failing = d.brands.filter((x) => x.connection === "failing"), hand = byHand(d), owed = hand.reduce((s, p) => s + p.amountPaise, 0), todo = n + hand.length + failing.length + d.deadDeliveries > 0;
   return <>{d.alerts.length > 0 && <section className="alarm" aria-label="Problems"><h2>{d.alerts.length === 1 ? "One problem" : `${d.alerts.length} problems`}</h2><ul className="rows">{d.alerts.map((a) => <li key={a.key}><div><b>{a.title}</b><span>{a.detail}</span><span>{a.times > 1 ? `${a.times} times, last ${when(a.lastAt)}` : when(a.lastAt)}</span></div><button className="btn small ghost" disabled={busy} onClick={() => run(() => api.resolveAlert(a.key))}>Solved</button></li>)}</ul></section>}<h1>Last 30 days</h1>{error && <p role="alert" className="error">{error}</p>}
-    {b && <><dl className="stats"><div><dt>Sales through Pehla</dt><dd>{inr(b.salesPaise)}</dd><p className="sub">{b.orders} orders</p></div><div><dt>Our fees</dt><dd>{inr(b.feesPaise)}</dd><p className="sub">{inr(d.revenuePaise)} released so far</p></div><div><dt>Buyers</dt><dd>{b.buyers}</dd><p className="sub">{share(b.repeatBuyers, b.buyersEver)} of all buyers came back</p></div><div><dt>Tracked automatically</dt><dd>{share(b.tracked, b.orders)}</dd><p className="sub">Orders nobody had to report</p></div></dl>
+    {b && <><dl className="stats"><div><dt>Sales through Cashvapas</dt><dd>{inr(b.salesPaise)}</dd><p className="sub">{b.orders} orders</p></div><div><dt>Our fees</dt><dd>{inr(b.feesPaise)}</dd><p className="sub">{inr(d.revenuePaise)} released so far</p></div><div><dt>Buyers</dt><dd>{b.buyers}</dd><p className="sub">{share(b.repeatBuyers, b.buyersEver)} of all buyers came back</p></div><div><dt>Tracked automatically</dt><dd>{share(b.tracked, b.orders)}</dd><p className="sub">Orders nobody had to report</p></div></dl>
       <div className="charts tinted"><Bars title="Sales a week" noun="Sales" money data={b.weeks.map((w) => ({ label: week(w.week), n: w.salesPaise }))} /><Bars title="Buyers a week" noun="buyers" data={b.weeks.map((w) => ({ label: week(w.week), n: w.buyers }))} /></div></>}
     <h2>Needs you</h2>{todo ? <ul className="rows">
       {n > 0 && <li><div><b>{n} to review</b><span>Startups, offers, drops and missing orders</span></div><Link className="btn small" href="/queue">Review</Link></li>}

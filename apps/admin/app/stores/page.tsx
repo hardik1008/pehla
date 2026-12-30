@@ -1,5 +1,5 @@
 "use client";
-import { inr } from "@pehla/shared";
+import { inr } from "@cashvapas/shared";
 import Link from "next/link";
 import { useState } from "react";
 import { storeState, Tag } from "@/components/bits";

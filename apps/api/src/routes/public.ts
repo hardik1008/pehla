@@ -1,6 +1,7 @@
 import type { FastifyInstance } from "fastify";
-import { CATEGORIES, type Campus, type Offer, type Page, type Traction } from "@pehla/shared";
+import { CATEGORIES, type Campus, type Offer, type Page, type Traction } from "@cashvapas/shared";
 import { z } from "zod";
+import { fromApp } from "../auth";
 import { pool, q } from "../db";
 import { brandCard } from "../cards";
 import { cached } from "../feed-cache";
@@ -11,7 +12,7 @@ import { bad, notFound } from "../errors";
 export const categoryId = z.enum(CATEGORIES.map((c) => c.id) as [string, ...string[]]);
 const LIVE = OFFER_IS_OPEN;
 const FROM = `from offers o join brands b on b.id = o.brand_id left join accounts a on a.kind = 'brand_funds' and a.owner_id = b.id`;
-const COLS = `o.*, b.slug, b.name, b.tagline, b.category, b.palette, b.photos, b.customers, b.rating_sum, b.rating_count, b.kind`;
+const COLS = `o.*, b.slug, b.name, b.tagline, b.category, b.palette, b.photos, b.customers, b.rating_sum, b.rating_count, b.kind, b.reward`;
 const toOffer = (r: any): Offer => ({
   id: r.id, title: r.title, details: r.details, publicBps: r.public_bps, memberBps: r.member_bps, sharerBps: r.sharer_bps,
   orderCapPaise: r.order_cap_paise, holdDays: r.hold_days, endsAt: r.ends_at, coupon: r.coupon,
@@ -25,9 +26,9 @@ function readCursor(s: string) {
 
 export async function publicRoutes(app: FastifyInstance) {
   app.get("/v1/offers", async (req, reply) => {
-    const p = z.object({ q: z.string().trim().max(60).optional(), category: categoryId.optional(), cursor: z.string().max(200).optional(), sort: z.enum(["popular", "new", "rate"]).default("popular"), campus: z.string().max(60).optional() }).parse(req.query);
-    reply.header("cache-control", "public, max-age=15, stale-while-revalidate=60");
-    return cached(JSON.stringify([p.q?.toLowerCase(), p.category, p.cursor, p.sort, p.campus]), async () => {
+    const p = z.object({ q: z.string().trim().max(60).optional(), category: categoryId.optional(), cursor: z.string().max(200).optional(), sort: z.enum(["popular", "new", "rate"]).default("popular"), campus: z.string().max(60).optional(), kind: z.enum(["startup", "partner"]).optional() }).parse(req.query), app = fromApp(req);
+    reply.header("cache-control", "public, max-age=15, stale-while-revalidate=60").header("vary", "x-client");
+    return cached(JSON.stringify([p.q?.toLowerCase(), p.category, p.cursor, p.sort, p.campus, p.kind, app]), async () => {
       const [score, id] = p.cursor ? readCursor(p.cursor) : [null, null];
       const like = p.q ? `%${p.q.replace(/[\\%_]/g, "\\$&")}%` : null;
       const by = { popular: "o.score", new: "extract(epoch from o.created_at)::bigint", rate: "o.public_bps" }[p.sort];
@@ -36,10 +37,11 @@ export async function publicRoutes(app: FastifyInstance) {
         and ($2::text is null or (b.name || ' ' || b.tagline) ilike $2 or o.title ilike $2)
         and ($3::bigint is null or (${by}, o.id) < ($3::bigint, $4::uuid))
         and ($5::text is null or b.campus_id = (select id from campuses where slug = $5))
-        order by ${by} desc, o.id desc limit 25`, [p.category ?? null, like, score, id, p.campus ?? null]);
+        and ($6::text is null or b.kind = $6) and (b.in_app or not $7::boolean)
+        order by ${by} desc, o.id desc limit 25`, [p.category ?? null, like, score, id, p.campus ?? null, p.kind ?? null, app]);
       const items = rows.slice(0, 24), last = items.at(-1);
       // Paid places appear once, on the first page, and always say so.
-      const paid = p.cursor || p.q || p.sort !== "popular" ? [] : await q(pool, `select ${COLS} ${FROM} join promotions s on s.offer_id = o.id and now() between s.starts_at and s.ends_at where ${LIVE}
+      const paid = p.cursor || p.q || p.sort !== "popular" || p.kind === "partner" ? [] : await q(pool, `select ${COLS} ${FROM} join promotions s on s.offer_id = o.id and now() between s.starts_at and s.ends_at where ${LIVE}
         and ($1::text is null or b.category = $1) and ($2::text is null or b.campus_id = (select id from campuses where slug = $2)) order by s.starts_at limit 4`, [p.category ?? null, p.campus ?? null]);
       return { sponsored: paid.map(toOffer), items: items.map(toOffer), next: rows.length > 24 ? Buffer.from(JSON.stringify([last.rank, last.id])).toString("base64url") : null };
     });
@@ -63,10 +65,11 @@ export async function publicRoutes(app: FastifyInstance) {
     const { slug } = z.object({ slug: z.string().max(80) }).parse(req.params);
     const [b] = await q(pool, "select b.*, (select name from campuses where id = b.campus_id) campus from brands b where slug = $1 and status = 'approved'", [slug]);
     if (!b) throw notFound("We couldn't find that startup.");
+    if (!b.in_app && fromApp(req)) throw notFound(`${b.name} doesn’t allow its links in apps. Open it from our website.`);
     const [offers, reviews] = await Promise.all([
       q(pool, `select ${COLS} ${FROM} where ${LIVE} and b.id = $1 order by o.member_bps desc`, [b.id]),
       q(pool, `select r.id, r.rating, r.body, r.reply, r.created_at "createdAt", c.number from reviews r join customers c on c.brand_id = r.brand_id and c.user_id = r.user_id where r.brand_id = $1 and not r.hidden order by r.created_at desc limit 20`, [b.id])]);
-    reply.header("cache-control", "public, max-age=15, stale-while-revalidate=60");
+    reply.header("cache-control", "public, max-age=15, stale-while-revalidate=60").header("vary", "x-client");
     return { brand: { id: b.id, ...brandCard(b), story: b.story, websiteUrl: b.website_url, photos: b.photos, traction: b.show_traction, campus: b.campus }, offers: offers.map(toOffer), reviews };
   });
   // The page a founder can hand to an investor. Every number comes from orders we handled, not from the founder.

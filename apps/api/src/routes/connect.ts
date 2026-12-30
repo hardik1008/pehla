@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { randomBytes } from "node:crypto";
-import type { StudioOrders } from "@pehla/shared";
+import { isAmazon, type StudioOrders } from "@cashvapas/shared";
 import { z } from "zod";
 import { requireAdmin, requireConfirmed, requireUser } from "../auth";
 import { ADAPTERS, detect, type Method } from "../connect/adapters";
@@ -37,7 +37,7 @@ export async function connectRoutes(app: FastifyInstance) {
   });
   app.post("/v1/studio/connect", async (req) => {
     const b = await myBrand((await requireConfirmed(req)).user.id), s = Setup.parse(req.body);
-    if (s.method === "network") throw bad("method", "Affiliate networks are for partner stores. Contact the Pehla team.");
+    if (s.method === "network" || s.method === "tag") throw bad("method", "Affiliate networks are for partner stores. Contact the Cashvapas team.");
     const r = await setUp(b.id, s.method, s.settings, s.method === "shopify" ? s.secret : undefined);
     clearFeedCache();
     return { ...r, brandId: b.id };
@@ -117,19 +117,44 @@ export async function connectRoutes(app: FastifyInstance) {
     return { ok: true };
   });
 
-  // ---------- Partner stores, set up by the Pehla team ----------
+  // ---------- Partner stores, set up by the Cashvapas team ----------
+  const bps = z.number().int().min(0).max(7000);
+  /** What the store pays us, split into what shoppers get and what we keep. */
+  const rates = (reward: string, commissionBps: number, publicBps: number) => {
+    if (reward === "none" && publicBps) throw bad("publicBps", "This store gives nothing back, so its rate has to be 0.");
+    if (reward !== "none" && publicBps < 10) throw bad("publicBps", "Give shoppers at least 0.1%, or choose no cashback.");
+    if (publicBps > commissionBps) throw bad("publicBps", "That’s more than the store pays you, so every order would lose money.");
+    return commissionBps - publicBps;
+  };
   app.post("/v1/admin/partners", async (req) => {
     const admin = await requireAdmin(req);
-    const p = z.object({ name: z.string().trim().min(2).max(40), tagline: z.string().trim().min(5).max(80), category: categoryId, websiteUrl: link, creditPaise: z.number().int().min(0).max(1e10), template: z.string(), click: z.string().optional(), order: z.string().optional(), amount: z.string().optional(), status: z.string().optional(), publicBps: z.number().int().min(10).max(7000), holdDays: z.number().int().min(0).max(90) }).parse(req.body);
-    const settings = ADAPTERS.network.settings.parse(p), slug = `${p.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "store"}-${randomBytes(2).toString("hex")}`;
+    const p = z.object({ name: z.string().trim().min(2).max(40), tagline: z.string().trim().min(5).max(80), category: categoryId, websiteUrl: link, creditPaise: z.number().int().min(0).max(1e10).default(0), method: z.enum(["network", "tag"]).default("network"), reward: z.enum(["cash", "points", "none"]).default("cash"), inApp: z.boolean().default(true),
+      commissionBps: bps.optional(), publicBps: bps.default(0), holdDays: z.number().int().min(0).max(90).default(0) }).parse(req.body), tag = p.method === "tag";
+    if (tag && p.reward !== "none") throw bad("reward", "This store never tells us about orders, so we can’t give anything back for them.");
+    if (isAmazon(p.websiteUrl) && (p.reward !== "none" || p.inApp)) throw bad("reward", "Amazon doesn’t let partners give cashback or points, or use its links in an app.");
+    const keep = rates(p.reward, p.commissionBps ?? p.publicBps, p.publicBps), settings = ADAPTERS[p.method].settings.parse(req.body), slug = `${p.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "store"}-${randomBytes(2).toString("hex")}`;
     const id = await tx(async (c) => {
-      const [b] = await q(c, "insert into brands (kind, slug, name, tagline, category, palette, website_url, status, credit_paise) values ('partner',$1,$2,$3,$4,3,$5,'approved',$6) returning id", [slug, p.name, p.tagline, p.category, p.websiteUrl, p.creditPaise]);
-      // The commission a network pays is the only money here, so there is no separate fee or sharing reward to charge.
-      await c.query(`insert into offers (brand_id, title, landing_url, public_bps, member_bps, sharer_bps, platform_bps, order_cap_paise, hold_days, budget_paise, status) values ($1,$2,$3,$4,$4,0,0,$5,$6,$7,'live')`, [b.id, `Cashback at ${p.name}`, p.websiteUrl, p.publicBps, 1_00_000_00, p.holdDays, 1e12]);
+      // A store that never reports orders never owes anything, but one with no money and no credit stays hidden.
+      const [b] = await q(c, "insert into brands (kind, slug, name, tagline, category, palette, website_url, status, credit_paise, reward, in_app) values ('partner',$1,$2,$3,$4,(select count(*)::int from brands where kind = 'partner'),$5,'approved',$6,$7,$8) returning id", [slug, p.name, p.tagline, p.category, p.websiteUrl, tag ? 100 : p.creditPaise, p.reward, p.inApp]);
+      await c.query(`insert into offers (brand_id, title, landing_url, public_bps, member_bps, sharer_bps, platform_bps, order_cap_paise, hold_days, budget_paise, status) values ($1,$2,$3,$4,$4,0,$8,$5,$6,$7,'live')`, [b.id, `${{ cash: "Cashback", points: "Points", none: "Shop" }[p.reward]} at ${p.name}`, p.websiteUrl, p.publicBps, 1_00_000_00, p.holdDays, 1e12, keep]);
       await c.query("insert into audit_log (actor_id, action, target) values ($1,'partner.create',$2)", [admin.id, b.id]);
       return b.id as string;
     });
-    return { id, slug, ...(await setUp(id, "network", settings)) };
+    const made = await setUp(id, p.method, settings);
+    clearFeedCache();
+    return { id, slug, ...made };
+  });
+  /** Networks change what they pay. Visits already made keep the rate they were promised. */
+  app.post("/v1/admin/partners/:id/rates", async (req) => {
+    const admin = await requireAdmin(req), { id } = Id.parse(req.params), p = z.object({ commissionBps: bps, publicBps: bps }).parse(req.body);
+    await tx(async (c) => {
+      const [b] = await q(c, "select reward from brands where id = $1 and kind = 'partner'", [id]);
+      if (!b) throw notFound();
+      await c.query("update offers set public_bps = $2, member_bps = $2, platform_bps = $3 where brand_id = $1", [id, p.publicBps, rates(b.reward, p.commissionBps, p.publicBps)]);
+      await c.query("insert into audit_log (actor_id, action, target, data) values ($1,'partner.rates',$2,$3)", [admin.id, id, p]);
+    });
+    clearFeedCache();
+    return { ok: true };
   });
   app.get("/v1/admin/brands/:id/connect", async (req) => { await requireAdmin(req); return { connection: await getConnection(Id.parse(req.params).id) }; });
   app.get("/v1/admin/brands/:id/record", async (req) => { await requireAdmin(req); return sellerRecord(Id.parse(req.params).id); });

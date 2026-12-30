@@ -32,7 +32,7 @@ export async function safeFetch(start: string, { allowLocal = !isProd, hops = 5,
     if (!(url.protocol === "https:" || (allowLocal && url.protocol === "http:")) || url.username || url.password) throw new Unreachable("Use a link that starts with https://");
     if (!allowLocal && ((url.port && url.port !== "443") || (isIP(host) && !isPublicIp(host)))) throw new Unreachable("That address isn’t on the public internet.");
     const r = await new Promise<Fetched>((ok, no) => {
-      const req = (url.protocol === "https:" ? https : http).get(url, { lookup: lookup(allowLocal) as any, signal: deadline, headers: { "user-agent": "PehlaLinkCheck/1.0", accept: "text/html,*/*", "accept-encoding": "identity" } }, (res) => {
+      const req = (url.protocol === "https:" ? https : http).get(url, { lookup: lookup(allowLocal) as any, signal: deadline, headers: { "user-agent": "CashvapasLinkCheck/1.0", accept: "text/html,*/*", "accept-encoding": "identity" } }, (res) => {
         let size = 0; const parts: Buffer[] = [];
         const end = () => ok({ status: res.statusCode ?? 0, url: url.href, headers: res.headers, body: Buffer.concat(parts).toString("utf8") });
         res.on("data", (d: Buffer) => { parts.push(d); if ((size += d.length) >= maxBytes) { end(); res.destroy(); } }).on("end", end).on("error", no);

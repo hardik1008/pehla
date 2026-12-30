@@ -1,8 +1,8 @@
 "use client";
-import { inr, type Studio, type StudioOffer, type Topup } from "@pehla/shared";
+import { inr, type Studio, type StudioOffer, type Topup } from "@cashvapas/shared";
 import { useEffect, useState } from "react";
-import { Field } from "@pehla/web-ui/form";
-import { api } from "@pehla/web-ui/api";
+import { Field } from "@cashvapas/web-ui/form";
+import { api } from "@cashvapas/web-ui/api";
 const day = (s: string) => new Date(s).toLocaleDateString("en-IN", { day: "numeric", month: "short" });
 /** Adding money, and coming back from the payment page. */
 export function Funds({ s, reload }: { s: Studio; reload: () => Promise<unknown> }) {
@@ -31,7 +31,7 @@ export function Funds({ s, reload }: { s: Studio; reload: () => Promise<unknown>
     try { location.href = (await api.startTopup(Math.round(+rupees * 100))).url; } catch (x) { setError((x as Error).message); setBusy(false); }
   }
   useEffect(() => { const back = (e: PageTransitionEvent) => { if (e.persisted) setBusy(false); }; addEventListener("pageshow", back); return () => removeEventListener("pageshow", back); }, []);
-  if (!s.pricing.topups) return <p className="soft">To add money, send a bank transfer and tell the Pehla team. They’ll credit it here.</p>;
+  if (!s.pricing.topups) return <p className="soft">To add money, send a bank transfer and tell the Cashvapas team. They’ll credit it here.</p>;
   return <div><h2 style={{ marginBottom: 14 }}>Add money</h2>
     {note && <p role="status" className={note === "closed" ? "error" : "note"} style={{ marginBottom: 14 }}>{{ checking: "Checking your payment…", paid: "Your payment arrived. The money is ready to use.", waiting: "Your payment hasn’t reached us yet. If you paid, it will show here within a few minutes.", closed: "That payment didn’t go through. You haven’t been charged." }[note]}</p>}
     <form className="topup" onSubmit={add}><div className="split"><Field id="topup" label="Amount ₹"><input id="topup" type="number" required min={500} max={500000} step="1" value={rupees} onChange={(e) => setRupees(e.target.value)} /></Field><button className="btn" disabled={busy} style={{ minHeight: 50 }}>{busy ? "Opening…" : "Go to payment"}</button></div><p className="soft">Pay by UPI, card or net banking. At least ₹500.</p>

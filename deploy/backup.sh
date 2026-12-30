@@ -3,10 +3,10 @@
 set -uo pipefail
 umask 077
 once() {
-  local f="/backups/pehla-$(date -u +%Y%m%d-%H%M%S).dump"
+  local f="/backups/cashvapas-$(date -u +%Y%m%d-%H%M%S).dump"
   pg_dump -Fc -Z6 -f "$f.part" && pg_restore -f /dev/null "$f.part" && mv "$f.part" "$f" || { rm -f "$f.part"; echo "backup failed"; return 1; }
   psql -qc "insert into heartbeats (name) values ('backup') on conflict (name) do update set at = now()" || return 1
-  find /backups -name 'pehla-*.dump' -mtime "+${BACKUP_KEEP_DAYS:-14}" -delete
+  find /backups -name 'cashvapas-*.dump' -mtime "+${BACKUP_KEEP_DAYS:-14}" -delete
   echo "saved $f ($(du -h "$f" | cut -f1))"
 }
 [ "${1:-}" = once ] && { once; exit; }

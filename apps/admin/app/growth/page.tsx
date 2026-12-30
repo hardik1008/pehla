@@ -1,7 +1,7 @@
 "use client";
-import { inr, type Growth } from "@pehla/shared";
-import { api } from "@pehla/web-ui/api";
-import { Bars } from "@pehla/web-ui/bars";
+import { inr, type Growth } from "@cashvapas/shared";
+import { api } from "@cashvapas/web-ui/api";
+import { Bars } from "@cashvapas/web-ui/bars";
 import { useEffect, useState } from "react";
 import { useDesk } from "@/components/shell";
 const name = (m: string) => new Date(`${m}-01T00:00:00Z`).toLocaleDateString("en-IN", { month: "short", year: "2-digit", timeZone: "UTC" });

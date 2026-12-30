@@ -48,7 +48,7 @@ for (const [name, category, tagline, story, palette, pub, mem, shr, title, price
     `${config.WEB_ORIGIN}/demo-store?shop=${slug}&price=${price}`, pub * 100, mem * 100, shr * 100, config.platformBps, 5_000_00, n % 2 ? 7 : 14, 2_50_000_00]);
   for (let i = 0; i < 480 - n * 45; i++) {
     const buyer = buyers[i % 90 === 0 && n < 5 ? 0 : 1 + ((i * 17 + n * 5 + Math.floor(i / 9)) % 259)]!;
-    const click = new URL((await createClick(o.id, buyer)).url).searchParams.get("pehla_click")!;
+    const click = new URL((await createClick(o.id, buyer)).url).searchParams.get("cashvapas_click")!;
     // More visits lately than months ago, the way a growing shop looks.
     const ago = Math.floor(150 * (1 - Math.sqrt(((i * 0.618034 + n * 0.13) % 1 + 1) % 1)));
     if (i % 5 === 0) {

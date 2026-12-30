@@ -1,9 +1,9 @@
 "use client";
-import { CATEGORIES, inr, PALETTES, splitOrder, type Category, type StudioOffer } from "@pehla/shared";
+import { CATEGORIES, inr, PALETTES, splitOrder, type Category, type StudioOffer } from "@cashvapas/shared";
 import { useState } from "react";
-import { Field } from "@pehla/web-ui/form";
+import { Field } from "@cashvapas/web-ui/form";
 import { Matchbox } from "@/components/ui";
-import { api } from "@pehla/web-ui/api";
+import { api } from "@cashvapas/web-ui/api";
 export function BrandForm({ done }: { done: () => void }) {
   const [f, set] = useState({ name: "", tagline: "", story: "", category: "food" as Category, palette: 0, websiteUrl: "" }), [error, setError] = useState(""), [busy, setBusy] = useState(false);
   const on = (k: keyof typeof f) => (e: React.ChangeEvent<any>) => set({ ...f, [k]: e.target.value });
@@ -34,7 +34,7 @@ export function OfferForm({ site, feeBps, done }: { site: string; feeBps: number
     {num("pub", "Cashback %", "For everyone", 1, 70)}{num("mem", "Campus rate %", "For verified campus emails", 1, 70)}{num("shr", "Sharing reward %", "For whoever sent the buyer", 0, 70)}
     {num("cap", "Counts on the first ₹", "Limits your cost on big orders", 100, 1e7)}{num("hold", "Return window, days", "Cashback unlocks after this", 0, 90)}{num("budget", "Total budget ₹", "The offer hides when it’s used up", 500, 1e8)}
     <Field wide id="det" label="Terms" hint="What counts and what doesn’t"><textarea id="det" rows={2} maxLength={600} value={f.details} onChange={on("details")} /></Field>
-    <p className="note wide">On a ₹1,000 order you’d pay at most {inr(cost)}, including Pehla’s {feeBps / 100}% fee.</p>
+    <p className="note wide">On a ₹1,000 order you’d pay at most {inr(cost)}, including Cashvapas’s {feeBps / 100}% fee.</p>
     {error && <p role="alert" className="error wide">{error}</p>}<button className="btn big wide" disabled={busy}>{busy ? "Saving…" : "Send for review"}</button></form>;
 }
 

@@ -1,4 +1,4 @@
-import type { AdminCampus, AdminPerson, AdminQueue, AdminReview, AuditEntry, Backed, BrandPage, Business, Campus, Connection, ConnectMethod, Drops, Growth, MyDrops, Notifications, Offer, Page, PushSettings, PushTopic, Security, SellerRecord, Studio, StudioOrders, Topup, Traction, Visits, User, Wallet } from "./types";
+import type { AdminCampus, AdminDeals, AdminPerson, AdminQueue, AdminReview, AuditEntry, Backed, BrandPage, Business, Campus, Connection, ConnectMethod, Deal, Drops, Growth, MyDrops, Notifications, Offer, Page, PushSettings, PushTopic, Security, SellerRecord, Studio, StudioOrders, Topup, Traction, Visits, User, Wallet } from "./types";
 
 export class ApiError extends Error {
   constructor(public status: number, public code: string, message: string) { super(message); }
@@ -15,7 +15,7 @@ async function patient<T>(ms: number, work: (signal: AbortSignal) => Promise<T>)
   const stop = new AbortController(), timer = setTimeout(() => stop.abort(), ms);
   try { return await work(stop.signal); } finally { clearTimeout(timer); }
 }
-const offline = () => { throw new ApiError(0, "offline", "Can't reach Pehla. Check your connection and try again."); };
+const offline = () => { throw new ApiError(0, "offline", "Can't reach Cashvapas. Check your connection and try again."); };
 /** Quick taps on one switch: requests go one at a time and the last tap wins. `undo` runs only if that one fails. */
 export function lastWins(send: (key: string, on: boolean) => Promise<unknown>, undo: (key: string, on: boolean) => void) {
   const want = new Map<string, boolean>(), busy = new Set<string>();
@@ -64,7 +64,7 @@ export function createClient({ baseUrl, headers, fetch: f = fetch }: Options) {
     addPasskey: (challengeId: string, response: unknown) => call("POST", "/v1/account/passkeys", { challengeId, response }),
     removePasskey: (id: string) => call("POST", "/v1/account/passkeys/remove", { id }),
     revokeSession: (id: string | null) => call("POST", "/v1/account/sessions/revoke", { id }),
-    offers: (p: { q?: string; category?: string; cursor?: string; sort?: string; campus?: string } = {}) => call<Page<Offer>>("GET", `/v1/offers${qs(p)}`),
+    offers: (p: { q?: string; category?: string; cursor?: string; sort?: string; campus?: string; kind?: "startup" | "partner" } = {}) => call<Page<Offer>>("GET", `/v1/offers${qs(p)}`),
     campuses: () => call<{ campuses: Campus[] }>("GET", "/v1/campuses"),
     exportData: () => call<object>("GET", "/v1/account/export"),
     topups: () => call<{ topups: Topup[] }>("GET", "/v1/studio/topups"),
@@ -73,6 +73,13 @@ export function createClient({ baseUrl, headers, fetch: f = fetch }: Options) {
     promote: (offerId: string, days: number) => call("POST", "/v1/studio/promote", { offerId, days }),
     growth: () => call<Growth>("GET", "/v1/admin/growth"),
     adminExport: (what: string, month: string) => call<{ name: string; csv: string }>("GET", `/v1/admin/export?what=${what}&month=${month}`),
+    deals: () => call<{ deals: Deal[] }>("GET", "/v1/deals"),
+    visitDeal: (id: string) => call<Visit>("POST", `/v1/deals/${id}/visit`, {}),
+    adminDeals: () => call<AdminDeals>("GET", "/v1/admin/deals"),
+    adminDealChannel: (id: string, on: boolean) => call("POST", `/v1/admin/deal-channels/${id}`, { on }),
+    adminDealPaste: (text: string) => call<{ id: string }>("POST", "/v1/admin/deals", { text }),
+    adminDealPublish: (id: string, d: { rev: number; title: string; url: string; pricePaise: number | null; wasPaise: number | null; code: string | null; days: number }) => call("POST", `/v1/admin/deals/${id}/publish`, d),
+    adminDealRemove: (id: string) => call("POST", `/v1/admin/deals/${id}/remove`, {}),
     adminCampuses: () => call<{ campuses: AdminCampus[] }>("GET", "/v1/admin/campuses"),
     addCampus: (c: { name: string; city: string; domains: string[] }) => call("POST", "/v1/admin/campuses", c),
     pausePayouts: (on: boolean) => call("POST", "/v1/admin/payouts/pause", { on }),
@@ -94,6 +101,9 @@ export function createClient({ baseUrl, headers, fetch: f = fetch }: Options) {
     adminDrop: (id: string, status: string) => call("POST", `/v1/admin/drops/${id}/status`, { status }),
     wallet: () => call<Wallet>("GET", "/v1/wallet"),
     withdraw: (amountPaise: number, upi: string, key: string) => call<{ id: string }>("POST", "/v1/payouts", { amountPaise, upi }, { "idempotency-key": key }),
+    requestGift: (amountPaise: number, shop: string, key: string) => call<{ id: string }>("POST", "/v1/gifts", { amountPaise, shop }, { "idempotency-key": key }),
+    giftCode: (id: string) => call<{ code: string }>("POST", `/v1/gifts/${id}/code`, {}),
+    adminGift: (id: string, d: { status: "sent"; code: string } | { status: "failed"; note: string }) => call("POST", `/v1/admin/gifts/${id}/settle`, d),
     studio: () => call<Studio>("GET", "/v1/studio"),
     createBrand: (b: unknown) => call<{ id: string }>("POST", "/v1/studio/brand", b),
     createOffer: (o: unknown) => call<{ id: string }>("POST", "/v1/studio/offers", o),
@@ -106,7 +116,7 @@ export function createClient({ baseUrl, headers, fetch: f = fetch }: Options) {
     reportMissing: (m: { clickId: string; orderRef?: string; amountPaise: number; paymentRef?: string }) => call<{ id: string; decideBy: string }>("POST", "/v1/missing", m),
     disputeOrder: (id: string, d: { amountPaise?: number; note: string; paymentRef?: string }) => call("POST", `/v1/orders/${id}/dispute`, d),
     escalateMissing: (id: string) => call("POST", `/v1/missing/${id}/escalate`, {}),
-    leaving: () => call<{ availablePaise: number; pendingPaise: number }>("GET", "/v1/account/leaving"),
+    leaving: () => call<{ availablePaise: number; pendingPaise: number; pointsPaise: number }>("GET", "/v1/account/leaving"),
     deleteAccount: (lose: number) => call("POST", "/v1/account/delete", { lose }),
     detectStore: () => call<{ method: ConnectMethod; opened: boolean }>("POST", "/v1/studio/connect/detect", {}),
     connection: () => call<{ connection: Connection | null }>("GET", "/v1/studio/connect"),
@@ -130,7 +140,8 @@ export function createClient({ baseUrl, headers, fetch: f = fetch }: Options) {
     adminReviews: () => call<{ reviews: AdminReview[] }>("GET", "/v1/admin/reviews"),
     adminActivity: () => call<{ entries: AuditEntry[] }>("GET", "/v1/admin/activity"),
     business: () => call<Business>("GET", "/v1/admin/business"),
-    addPartner: (p: unknown) => call<{ id: string; slug: string; secret: string }>("POST", "/v1/admin/partners", p),
+    addPartner: (p: unknown) => call<{ id: string; slug: string; secret: string | null }>("POST", "/v1/admin/partners", p),
+    partnerRates: (id: string, r: { commissionBps: number; publicBps: number }) => call("POST", `/v1/admin/partners/${id}/rates`, r),
     adminConnection: (id: string) => call<{ connection: Connection | null }>("GET", `/v1/admin/brands/${id}/connect`),
     adminTest: (id: string) => call<Visit>("POST", `/v1/admin/brands/${id}/connect/test`, {}),
     adminSellerRecord: (id: string) => call<SellerRecord>("GET", `/v1/admin/brands/${id}/record`),

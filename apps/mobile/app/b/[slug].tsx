@@ -1,4 +1,4 @@
-import { inr, pct, splitOrder, type BrandPage, type Offer } from "@pehla/shared";
+import { back as rate, inr, pct, splitOrder, worth, type BrandPage, type Offer } from "@cashvapas/shared";
 import { router, Stack, useLocalSearchParams } from "expo-router";
 import * as WebBrowser from "expo-web-browser";
 import { useCallback, useEffect, useState } from "react";
@@ -20,7 +20,7 @@ export default function BrandScreen() {
   return <ScrollView contentContainerStyle={{ paddingBottom: 48 }}><Stack.Screen options={{ title: "" }} />
     {b.photos.length > 1 ? <ScrollView horizontal showsHorizontalScrollIndicator={false} snapToInterval={pic + 10} decelerationRate="fast" contentContainerStyle={{ gap: 10, paddingHorizontal: 20 }}>{b.photos.map((id, i) => <Image key={id} accessibilityLabel={`${b.name}, photo ${i + 1} of ${b.photos.length}`} source={{ uri: imageUrl(id) }} style={{ width: pic, height: pic, borderRadius: 12, backgroundColor: color.wash }} />)}</ScrollView> : <View style={{ width: pic, alignSelf: "center" }}><Photo brand={b} large /></View>}
     <View style={{ padding: 20, gap: 10 }}><View style={{ flexDirection: "row", gap: 12, alignItems: "center" }}><Text v="h1" style={{ flex: 1 }}>{b.name}</Text><Save slug={b.slug} name={b.name} /></View><Text v="soft" style={{ fontSize: 19, lineHeight: 26 }}>{b.tagline}</Text>
-      {(!!b.rating || b.customers > 0) && <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6 }}>{!!b.rating && <><Star /><Text v="semi" style={{ fontSize: 16, marginRight: 10 }}>{b.rating} from {b.ratings} buyers</Text></>}{b.customers > 0 && <Text v="soft">{b.customers} {b.customers === 1 ? "customer" : "customers"} from Pehla</Text>}</View>}
+      {(!!b.rating || b.customers > 0) && <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6 }}>{!!b.rating && <><Star /><Text v="semi" style={{ fontSize: 16, marginRight: 10 }}>{b.rating} from {b.ratings} buyers</Text></>}{b.customers > 0 && <Text v="soft">{b.customers} {b.customers === 1 ? "customer" : "customers"} from Cashvapas</Text>}</View>}
       <View style={{ borderRadius: 16, overflow: "hidden" }}><Drops slug={b.slug} sharedBy={r} /></View>
       {offers.length ? offers.map((o) => <OfferPanel key={o.id} o={o} sharedBy={r} />) : <Text>There’s no cashback here right now.</Text>}
       {!!b.story && <><Text v="h2" style={{ marginTop: 20 }}>The story</Text><Text>{b.story}</Text></>}{b.traction && <Link title="See their verified numbers" onPress={() => WebBrowser.openBrowserAsync(`${WEB_URL}/b/${b.slug}/traction`)} />}
@@ -29,18 +29,19 @@ export default function BrandScreen() {
 }
 function OfferPanel({ o, sharedBy }: { o: Offer; sharedBy?: string }) {
   const { user, who } = useSession(), visit = useVisit(), [spend, setSpend] = useState(1000), [busy, setBusy] = useState(false), [error, setError] = useState("");
-  const bps = user?.isMember ? o.memberBps : o.publicBps, back = splitOrder(spend * 100, { userBps: bps, sharerBps: 0, platformBps: 0, orderCapPaise: o.orderCapPaise }).cashback;
+  const r = o.brand.reward, bps = user?.isMember ? o.memberBps : o.publicBps, back = splitOrder(spend * 100, { reward: r, userBps: bps, sharerBps: 0, platformBps: 0, orderCapPaise: o.orderCapPaise }).cashback;
   async function shop() {
     setBusy(true); setError("");
-    try { if (!(await who())) return router.push("/login"); await visit(o.brand.name, await api.click(o.id, sharedBy)); } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
+    try { if (r !== "none" && !(await who())) return router.push("/login"); await visit(o.brand.name, await api.click(o.id, sharedBy)); } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   }
   const share = () => user ? Share.share({ message: `${pct(o.publicBps)} back at ${o.brand.name}: ${WEB_URL}/b/${o.brand.slug}?r=${user.refCode}` }).catch(() => {}) : router.push("/login");
   const row = (k: string, v: string) => <View style={{ flexDirection: "row", justifyContent: "space-between", gap: 16, paddingVertical: 11, borderTopWidth: 1, borderColor: color.line }}><Text v="soft">{k}</Text><Text v="semi" style={{ flexShrink: 1, textAlign: "right" }}>{v}</Text></View>;
   return <View style={{ gap: 14, marginTop: 10 }}><Text v="semi" style={{ fontSize: 19 }}>{o.title}</Text>
-    <View style={{ backgroundColor: color.wash, borderRadius: 16, padding: 16, gap: 12 }}><Text>If you spend</Text>
+    {r === "none" ? <Text>{o.brand.name} doesn’t give cashback through us. Going through this link costs you nothing extra and helps us run the app.</Text> : <View style={{ backgroundColor: color.wash, borderRadius: 16, padding: 16, gap: 12 }}><Text>If you spend</Text>
       <View style={{ flexDirection: "row", gap: 8 }}>{[500, 1000, 2500, 5000].map((n) => <Pressable key={n} accessibilityRole="button" accessibilityState={{ selected: n === spend }} onPress={() => { tap(); setSpend(n); }} style={{ flex: 1, minHeight: 44, borderRadius: 10, alignItems: "center", justifyContent: "center", backgroundColor: n === spend ? color.ink : "#fff" }}><Text v="semi" style={{ color: n === spend ? "#fff" : color.ink }}>{inr(n * 100)}</Text></Pressable>)}</View>
-      <Text accessibilityLiveRegion="polite"><Text style={{ fontFamily: font.bold, fontSize: 32, lineHeight: 38, color: color.redText }}>{inr(back)}</Text> comes back to you</Text></View>
-    <Button title={user ? `Shop and get ${pct(bps)} back` : `Sign in and get ${pct(bps)} back`} onPress={shop} busy={busy} /><Problem>{error}</Problem>
+      <Text accessibilityLiveRegion="polite"><Text style={{ fontFamily: font.bold, fontSize: 32, lineHeight: 38, color: color.redText }}>{worth(back, r)}</Text> {r === "points" ? "come" : "comes"} back to you</Text></View>}
+    <Button title={r === "none" ? `Shop at ${o.brand.name}` : user ? `Shop and get ${rate(bps, r)}` : `Sign in and get ${rate(bps, r)}`} onPress={shop} busy={busy} /><Problem>{error}</Problem>
     {o.sharerBps > 0 && <Button light title={`Share and earn ${pct(o.sharerBps)}`} onPress={share} />}
-    <View>{!user?.isMember && o.memberBps > o.publicBps && row("With a campus email", `${pct(o.memberBps)} back`)}{row("Unlocks after", `${o.holdDays} days`)}{row("Counts on the first", `${inr(o.orderCapPaise)} of each order`)}{o.coupon && row("Code", o.coupon)}</View>{!!o.details && <Text v="soft">{o.details}</Text>}</View>;
+    {r === "points" && <Text v="soft">One point is worth one rupee. Swap your points for a gift card in your wallet.</Text>}{o.brand.partner && r !== "none" && <Text v="soft">The store pays us a commission and we share it with you. Orders can take a few days to show up.</Text>}
+    {r !== "none" && <View>{!user?.isMember && o.memberBps > o.publicBps && row("With a campus email", `${pct(o.memberBps)} back`)}{row("Unlocks after", `${o.holdDays} days`)}{row("Counts on the first", `${inr(o.orderCapPaise)} of each order`)}{o.coupon && row("Code", o.coupon)}</View>}{!!o.details && <Text v="soft">{o.details}</Text>}</View>;
 }

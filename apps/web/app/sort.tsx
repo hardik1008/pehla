@@ -1,5 +1,5 @@
 "use client";
-import type { Campus } from "@pehla/shared";
+import type { Campus } from "@cashvapas/shared";
 import { useRouter } from "next/navigation";
 export function Sort({ value, campuses, campus }: { value: string; campuses: Campus[]; campus?: string }) {
   const router = useRouter(), set = (key: string, v: string) => { const p = new URLSearchParams(location.search); if (v) p.set(key, v); else p.delete(key); router.push(`/?${p}`, { scroll: false }); };

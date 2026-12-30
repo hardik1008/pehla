@@ -14,10 +14,10 @@ importers:
 
   apps/admin:
     dependencies:
-      '@pehla/shared':
+      '@cashvapas/shared':
         specifier: workspace:*
         version: link:../../packages/shared
-      '@pehla/web-ui':
+      '@cashvapas/web-ui':
         specifier: workspace:*
         version: link:../../packages/web-ui
       next:
@@ -57,7 +57,7 @@ importers:
       '@fastify/rate-limit':
         specifier: ^11.3.1
         version: 11.3.1
-      '@pehla/shared':
+      '@cashvapas/shared':
         specifier: workspace:*
         version: link:../../packages/shared
       '@simplewebauthn/server':
@@ -115,7 +115,7 @@ importers:
       '@expo-google-fonts/anek-latin':
         specifier: ^0.4.2
         version: 0.4.2
-      '@pehla/shared':
+      '@cashvapas/shared':
         specifier: workspace:*
         version: link:../../packages/shared
       expo:
@@ -194,10 +194,10 @@ importers:
 
   apps/web:
     dependencies:
-      '@pehla/shared':
+      '@cashvapas/shared':
         specifier: workspace:*
         version: link:../../packages/shared
-      '@pehla/web-ui':
+      '@cashvapas/web-ui':
         specifier: workspace:*
         version: link:../../packages/web-ui
       next:
@@ -234,7 +234,7 @@ importers:
       '@fontsource-variable/anek-latin':
         specifier: ^5.3.1
         version: 5.3.1
-      '@pehla/shared':
+      '@cashvapas/shared':
         specifier: workspace:*
         version: link:../shared
       '@simplewebauthn/browser':

@@ -1,14 +1,14 @@
 "use client";
-import type { Offer, Page } from "@pehla/shared";
+import type { Offer, Page } from "@cashvapas/shared";
 import Link from "next/link";
 import { useState } from "react";
 import { OfferCard } from "@/components/ui";
-import { api } from "@pehla/web-ui/api";
-export function Feed({ first, q, category, sort, campus }: { first: Page<Offer>; q?: string; category?: string; sort?: string; campus?: string }) {
+import { api } from "@cashvapas/web-ui/api";
+export function Feed({ first, q, category, sort, campus, kind }: { first: Page<Offer>; q?: string; category?: string; sort?: string; campus?: string; kind?: "startup" }) {
   const [items, setItems] = useState(first.items), [next, setNext] = useState(first.next), [busy, setBusy] = useState(false), [error, setError] = useState("");
   async function more() {
     setBusy(true); setError("");
-    try { const p = await api.offers({ q, category, sort, campus, cursor: next! }); setItems((i) => [...i, ...p.items.filter((n) => !i.some((o) => o.id === n.id))]); setNext(p.next); }
+    try { const p = await api.offers({ q, category, sort, campus, kind, cursor: next! }); setItems((i) => [...i, ...p.items.filter((n) => !i.some((o) => o.id === n.id))]); setNext(p.next); }
     catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   }
   // Paid places come first and say so. The same offer isn't shown again below.

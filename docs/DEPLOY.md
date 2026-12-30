@@ -1,4 +1,4 @@
-# Putting Pehla online
+# Putting Cashvapas online
 
 One Linux server runs everything: the shop, the admin app, the API, the database, https certificates and daily backups. Start with 2 CPUs, 4 GB of memory and 40 GB of disk in an Indian region. The build is the heaviest moment. If it runs out of memory, use 8 GB.
 
@@ -33,11 +33,11 @@ Anything after the backup is lost, including which withdrawals were already paid
 2. Restore as above and note the new database's name.
 3. Swap them. The old one is kept.
 ```sh
-docker compose exec db psql -U pehla -d postgres -c 'alter database pehla rename to pehla_old' -c 'alter database restored_... rename to pehla'
+docker compose exec db psql -U cashvapas -d postgres -c 'alter database cashvapas rename to cashvapas_old' -c 'alter database restored_... rename to cashvapas'
 ```
 4. Hold all withdrawals before anything starts:
 ```sh
-docker compose exec db psql -U pehla -d pehla -c "insert into settings values ('payouts_paused', 'true') on conflict (key) do update set value = excluded.value"
+docker compose exec db psql -U cashvapas -d cashvapas -c "insert into settings values ('payouts_paused', 'true') on conflict (key) do update set value = excluded.value"
 ```
 5. Run `./deploy/start.sh`.
 6. In Razorpay, list payments and payouts made after the backup. Credit missing top-ups in the admin app. For each payout we no longer know about, sort out that person's balance before you press **Resume**, or they can withdraw the same money again.

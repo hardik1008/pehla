@@ -4,8 +4,8 @@ Startups pay in through Razorpay. Withdrawals go out through RazorpayX to a UPI 
 
 ## Get advice first
 These aren't settled by code. Ask a payments lawyer and a tax adviser:
-- **Holding money.** Shoppers' cashback and startups' funds sit with you for a while. India's prepaid-wallet rules may apply. Pehla's design keeps the risk low: shoppers never put money in, can't spend it on Pehla, and can only take it out. That is an argument, not an approval.
-- **Tax.** Whether tax must be held back on cashback and sharing rewards, and GST on your fees and sponsored places. Pehla doesn't deduct any. The monthly files in **Growth** give your accountant the figures.
+- **Holding money.** Shoppers' cashback and startups' funds sit with you for a while. India's prepaid-wallet rules may apply. Cashvapas's design keeps the risk low: shoppers never put money in, can't spend it on Cashvapas, and can only take it out. That is an argument, not an approval.
+- **Tax.** Whether tax must be held back on cashback and sharing rewards, and GST on your fees and sponsored places. Cashvapas doesn't deduct any. The monthly files in **Growth** give your accountant the figures.
 - **Identity checks.** Whether you must verify people who withdraw above some amount.
 
 ## Top-ups

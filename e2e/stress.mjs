@@ -20,7 +20,7 @@ async function startup(name, word) {
   const f = await person(`f${run}${name.length}${word.length}@mail.example`), store = `${base}/demo-store`;
   await f.call("/v1/studio/brand", { name, tagline: word.repeat(80).slice(0, 80), story: word.repeat(1500).slice(0, 1500), category: "food", palette: 2, websiteUrl: store });
   await f.call("/v1/studio/offers", { title: word.repeat(80).slice(0, 80), details: word.repeat(600).slice(0, 600), landingUrl: store, publicBps: 1000, memberBps: 1500, sharerBps: 500, orderCapPaise: 1e9, holdDays: 0, budgetPaise: 1e10 });
-  const { brandId } = await f.call("/v1/studio/connect", { method: "api" }), order = (url, amountPaise) => f.call("/dev/order", { clickId: new URL(url).searchParams.get("pehla_click"), amountPaise });
+  const { brandId } = await f.call("/v1/studio/connect", { method: "api" }), order = (url, amountPaise) => f.call("/dev/order", { clickId: new URL(url).searchParams.get("cashvapas_click"), amountPaise });
   await order((await f.call("/v1/studio/connect/test", {})).url, 500_00);
   const s = await f.call("/v1/studio"); await team.call(`/v1/admin/brands/${brandId}/status`, { status: "approved" }); await team.call(`/v1/admin/offers/${s.offers[0].id}/status`, { status: "live" }); await team.call(`/v1/admin/brands/${brandId}/funds`, { amountPaise: 1e10, reference: `ST${brandId}` });
   return { ...f, slug: s.brand.slug, offerId: s.offers[0].id, order };
@@ -29,7 +29,7 @@ const [wide, evil] = await Promise.all([startup("W".repeat(40), "W"), startup(`<
 const me = await person(`s${run}@mail.example`);
 const buy = async (who, shop, paise) => shop.order((await who.call("/v1/clicks", { offerId: shop.offerId })).url, paise);
 for (const shop of [wide, evil]) { await buy(me, shop, 99_99_999_99); await me.call(`/v1/brands/${shop.slug}/review`, { rating: 5, body: "M".repeat(600) }); await me.call(`/v1/brands/${shop.slug}/save`, { on: true }); await shop.call("/v1/studio/traction", { on: true }); const r = (await shop.call(`/v1/brands/${shop.slug}`)).reviews[0]; await shop.call(`/v1/studio/reviews/${r.id}/reply`, { reply: "W".repeat(500) }); }
-{ const v = await me.call("/v1/clicks", { offerId: wide.offerId }); await me.call("/v1/missing", { clickId: new URL(v.url).searchParams.get("pehla_click"), orderRef: "W".repeat(100), amountPaise: 1e9 }); }
+{ const v = await me.call("/v1/clicks", { offerId: wide.offerId }); await me.call("/v1/missing", { clickId: new URL(v.url).searchParams.get("cashvapas_click"), orderRef: "W".repeat(100), amountPaise: 1e9 }); }
 
 // ---------- Every page, with that content, from a small old phone to a desk ----------
 const tour = (who, at, paths) => Promise.all([320, 390, 768, 1280].map(async (width) => { const page = await who.ctx.newPage(); await page.setViewportSize({ width, height: 800 });
@@ -63,9 +63,9 @@ const lost = async () => { const p = await person(`l${run}@mail.example`, { quie
   await p.page.goto(`${base}/wallet`); for (let i = 0; i < 40 && !(await p.call("/v1/wallet")).availablePaise; i++) await p.page.waitForTimeout(1000); await p.page.reload();
   let first = true; await p.page.route("**/v1/payouts", async (r) => { if (!first) return r.continue(); first = false; await r.fetch(); await r.abort(); }); // it arrived, but the answer was lost
   await p.page.getByLabel("Amount in rupees").fill("150"); await p.page.getByLabel("UPI ID").fill("me@bank"); const go = p.page.getByRole("button", { name: "Withdraw" });
-  await go.click(); await p.page.getByText("Can't reach Pehla").waitFor(); await go.click(); await p.page.getByText("on its way to me@bank").waitFor(); const n = (await p.call("/v1/wallet")).payouts.length; check(n === 1, `a lost answer led to ${n} withdrawals`); };
+  await go.click(); await p.page.getByText("Can't reach Cashvapas").waitFor(); await go.click(); await p.page.getByText("on its way to me@bank").waitFor(); const n = (await p.call("/v1/wallet")).payouts.length; check(n === 1, `a lost answer led to ${n} withdrawals`); };
 const hung = async () => { const p = await person(`h${run}@mail.example`, { quiet: true }); await p.page.route("**/v1/clicks", () => {}); await p.page.goto(`${base}/b/kavach-skin`); await p.page.getByRole("button", { name: /^Shop and get/ }).first().click();
-  await p.page.getByText("Can't reach Pehla").waitFor({ timeout: 28000 }).catch(() => problems.push("a server that never answers leaves the button stuck")); };
+  await p.page.getByText("Can't reach Cashvapas").waitFor({ timeout: 28000 }).catch(() => problems.push("a server that never answers leaves the button stuck")); };
 await Promise.all([down(), lost(), hung()].map((x) => x.catch((e) => problems.push(e.message.slice(0, 300)))));
 await browser.close();
 if (problems.length) { console.log([...new Set(problems)].join("\n")); process.exit(1); }

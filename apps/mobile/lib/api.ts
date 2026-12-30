@@ -1,4 +1,4 @@
-import { createClient } from "@pehla/shared";
+import { createClient } from "@cashvapas/shared";
 import * as SecureStore from "expo-secure-store";
 import { Platform } from "react-native";
 // Session tokens live in the Keychain / Keystore. The web build is only a preview, so it keeps the token in memory.

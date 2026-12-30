@@ -26,14 +26,22 @@ export type Adapter = {
 const hmac64 = (m: Incoming, header: string, secret: string) => same(Buffer.from(String(m.headers[header] ?? "")), Buffer.from(createHmac("sha256", secret).update(m.raw).digest("base64")));
 const paise = (v: unknown) => { const n = typeof v === "number" ? v : typeof v === "string" && /^\d+(\.\d+)?$/.test(v.trim()) ? Number(v) : NaN; return Number.isFinite(n) ? Math.round(n * 100) : NaN; };
 const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
-const inUrl = (s: unknown) => typeof s === "string" ? s.match(new RegExp(`[?&]pehla_click=(${UUID})(?![0-9a-f])`, "i"))?.[1]?.toLowerCase() ?? null : null;
+const inUrl = (s: unknown) => typeof s === "string" ? s.match(new RegExp(`[?&]cashvapas_click=(${UUID})(?![0-9a-f])`, "i"))?.[1]?.toLowerCase() ?? null : null;
 const plain = (s: unknown) => typeof s === "string" && new RegExp(`^${UUID}$`, "i").test(s.trim()) ? s.trim().toLowerCase() : null;
 const withClick = (landing: string, c: { id: string }) => {
   const u = new URL(landing);
-  u.searchParams.set("pehla_click", c.id);
-  for (const [k, v] of [["utm_source", "pehla"], ["utm_medium", "cashback"]] as const) if (!u.searchParams.has(k)) u.searchParams.set(k, v);
+  u.searchParams.set("cashvapas_click", c.id);
+  for (const [k, v] of [["utm_source", "cashvapas"], ["utm_medium", "cashback"]] as const) if (!u.searchParams.has(k)) u.searchParams.set(k, v);
   return u.toString();
 };
+/** Takes other people's partner IDs and tracking off a product link. */
+export const withoutTags = (link: string) => {
+  const u = new URL(link);
+  for (const k of [...u.searchParams.keys()]) if (/^(tag|ascsubtag|linkcode|linkid|creative|creativeasin|camp|ref_|affid|affextparam\d|affiliate_id|aff_id|cmpid|gclid|fbclid|utm_\w+)$/i.test(k)) u.searchParams.delete(k);
+  return u.toString();
+};
+/** Can this store count a sale that starts on a product page, not just on its front page? */
+export const deepLinks = (method: string, s: Settings) => method === "tag" || (method === "network" && String(s.template).includes("{url}"));
 const none = z.object({}).strip();
 const label = (what: string) => z.string().trim().regex(/^[\w.-]{1,40}$/, `Enter the ${what} name exactly as the network writes it.`);
 
@@ -54,7 +62,7 @@ export const ADAPTERS = {
       if (topic === "orders/cancelled") return { type: "cancel", orderId };
       if (topic !== "orders/paid") return { type: "ignore", reason: `We don’t use ${topic}.`, orderId };
       if (o.currency !== "INR") return { type: "ignore", reason: "Only orders in rupees earn cashback.", orderId };
-      const attr = (o.note_attributes ?? []).find((a: any) => a.name === "pehla_click")?.value;
+      const attr = (o.note_attributes ?? []).find((a: any) => a.name === "cashvapas_click")?.value;
       return { type: "order", orderId, amountPaise: paise(o.subtotal_price), click: plain(attr) ?? inUrl(o.landing_site) };
     },
   },
@@ -74,7 +82,7 @@ export const ADAPTERS = {
       if (!["processing", "completed"].includes(o.status)) return { type: "ignore", reason: `The order is still ${o.status}.`, orderId };
       if (o.currency !== "INR") return { type: "ignore", reason: "Only orders in rupees earn cashback.", orderId };
       const meta = (k: string) => (o.meta_data ?? []).find((x: any) => x.key === k)?.value;
-      return { type: "order", orderId, amountPaise: paise(o.total) - (paise(o.shipping_total) || 0) - (paise(o.shipping_tax) || 0), click: plain(meta("pehla_click") ?? meta("_pehla_click")) ?? inUrl(meta("_wc_order_attribution_session_entry")), at };
+      return { type: "order", orderId, amountPaise: paise(o.total) - (paise(o.shipping_total) || 0) - (paise(o.shipping_tax) || 0), click: plain(meta("cashvapas_click") ?? meta("_cashvapas_click")) ?? inUrl(meta("_wc_order_attribution_session_entry")), at };
     },
   },
 
@@ -95,13 +103,20 @@ export const ADAPTERS = {
     },
   },
 
+  // A programme such as Amazon's: our ID goes in the link, and sales show only in its own reports, so shoppers get nothing back.
+  tag: {
+    name: "Partner ID in the link", steps: [], checksLink: false,
+    settings: z.object({ param: label("ID").default("tag"), value: z.string().trim().regex(/^[\w-]{3,60}$/, "Enter your partner ID exactly as the store shows it.") }),
+    link: (landing, _c, s) => { const u = new URL(landing); u.searchParams.set(s.param, s.value); return u.toString(); },
+  },
+
   manual: {
     name: "Instagram or WhatsApp", steps: ["order"], checksLink: false,
     settings: z.discriminatedUnion("channel", [
       z.object({ channel: z.literal("whatsapp"), handle: z.string().transform((s) => s.replace(/\D/g, "").replace(/^(?:91)?(?=[6-9]\d{9}$)/, "91")).pipe(z.string().regex(/^91[6-9]\d{9}$/, "Enter a 10-digit WhatsApp number.")) }),
       z.object({ channel: z.literal("instagram"), handle: z.string().trim().transform((s) => s.replace(/^@/, "")).pipe(z.string().regex(/^[\w.]{1,30}$/, "Enter your Instagram username.")) }),
     ], { error: "Choose Instagram or WhatsApp." }),
-    link: (_landing, c, s) => s.channel === "whatsapp" ? `https://wa.me/${s.handle}?text=${encodeURIComponent(`Hi! I found you on Pehla. My code is ${c.code}.`)}` : `https://ig.me/m/${s.handle}`,
+    link: (_landing, c, s) => s.channel === "whatsapp" ? `https://wa.me/${s.handle}?text=${encodeURIComponent(`Hi! I found you on Cashvapas. My code is ${c.code}.`)}` : `https://ig.me/m/${s.handle}`,
   },
 } satisfies Record<string, Adapter>;
 export type Method = keyof typeof ADAPTERS;

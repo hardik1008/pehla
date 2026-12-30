@@ -1,6 +1,6 @@
-# Pehla
+# Cashvapas
 
-Cashback marketplace for campus startups. Shoppers buy from student-built brands and get real money back. Founders pay only for orders. Anyone can share a link and earn. ("Pehla" is a working name, and all seeded startups are fictional.)
+Cashback marketplace for campus startups. Shoppers buy from student-built brands and get real money back. Founders pay only for orders. Anyone can share a link and earn. Bigger stores such as Ajio, Flipkart and Amazon join through affiliate programmes, see [big stores](docs/BIG-STORES.md). All seeded startups are fictional.
 
 | Folder | What it is |
 |---|---|
@@ -34,12 +34,14 @@ To skip signing in, set `AUTO_LOGIN=student@campus.example` in `apps/api/.env` a
 
 ## Check it
 ```sh
-createdb -h localhost -U postgres pehla_test
+createdb -h localhost -U postgres cashvapas_test
 pnpm typecheck && pnpm test
 # These need Playwright, a seeded database and `pnpm dev` running
 node e2e/stress.mjs    # awful content, tiny screens, double taps, a failing server
 node e2e/smoke.mjs     # shopper and founder pages
 node e2e/onboard.mjs   # a new startup from sign-up to refund, plus the admin app
+node e2e/deals.mjs     # Telegram deals, see docs/TELEGRAM.md
+node e2e/stores.mjs    # Amazon and Flipkart, tracked deals, points and gift cards
 node e2e/auth.mjs      # phone codes and passkeys
 node e2e/push.mjs      # browser notifications
 node e2e/money.mjs     # top-ups, sponsored places and withdrawals, see docs/PAYMENTS.md
@@ -49,4 +51,4 @@ node e2e/money.mjs     # top-ups, sponsored places and withdrawals, see docs/PAY
 ## Put it online
 `./deploy/start.sh` runs everything on one server and prints what is still missing for a public launch. Start with the [launch and funding plan](docs/LAUNCH-PLAN.md), then read [putting it online](docs/DEPLOY.md), [real money](docs/PAYMENTS.md) and [app stores](docs/APP-STORES.md).
 
-Also see [architecture](docs/ARCHITECTURE.md), [store integration](docs/INTEGRATION.md), [push setup](docs/PUSH.md), [WhatsApp setup](docs/WHATSAPP.md), [comparison with CashKaro](docs/COMPARISON.md) and the [prompt pack](docs/PROMPTS.md).
+Also see [architecture](docs/ARCHITECTURE.md), [store integration](docs/INTEGRATION.md), [push setup](docs/PUSH.md), [WhatsApp setup](docs/WHATSAPP.md), [deals from Telegram](docs/TELEGRAM.md), [big stores](docs/BIG-STORES.md), [comparison with CashKaro](docs/COMPARISON.md) and the [prompt pack](docs/PROMPTS.md).

@@ -1,7 +1,7 @@
 "use client";
-import { lastWins } from "@pehla/shared";
-import { api } from "@pehla/web-ui/api";
-import { useUser } from "@pehla/web-ui/user";
+import { lastWins } from "@cashvapas/shared";
+import { api } from "@cashvapas/web-ui/api";
+import { useUser } from "@cashvapas/web-ui/user";
 import { usePathname, useRouter } from "next/navigation";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 const C = createContext<{ saved: Set<string>; save: (slug: string) => Promise<void> }>({ saved: new Set(), save: async () => {} });

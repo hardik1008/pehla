@@ -24,5 +24,5 @@ export default function Root() {
   useEffect(() => shown ? onNotificationTap((href) => { if (href.startsWith("/studio")) WebBrowser.openBrowserAsync(WEB_URL + href); else router.push((href === "/updates" || href === "/account" ? "/you" : href) as any); }) : undefined, [shown]);
   if (!shown) return null;
   return <SessionProvider><ConfirmProvider><SavedProvider><VisitProvider><StatusBar style="dark" /><Stack screenOptions={{ headerTintColor: color.ink, headerTitleStyle: { fontFamily: font.semi }, headerShadowVisible: false, contentStyle: { backgroundColor: "#fff" }, headerBackButtonDisplayMode: "minimal" }}>
-    <Stack.Screen name="(tabs)" options={{ headerShown: false }} /><Stack.Screen name="b/[slug]" options={{ title: "" }} /><Stack.Screen name="login" options={{ presentation: "modal", title: "Sign in" }} /><Stack.Screen name="delete-account" options={{ title: "" }} /></Stack></VisitProvider></SavedProvider></ConfirmProvider></SessionProvider>;
+    <Stack.Screen name="(tabs)" options={{ headerShown: false }} /><Stack.Screen name="b/[slug]" options={{ title: "" }} /><Stack.Screen name="deals" options={{ title: "" }} /><Stack.Screen name="login" options={{ presentation: "modal", title: "Sign in" }} /><Stack.Screen name="delete-account" options={{ title: "" }} /></Stack></VisitProvider></SavedProvider></ConfirmProvider></SessionProvider>;
 }

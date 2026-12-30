@@ -4,7 +4,7 @@ People sign up with a mobile number, get their code on WhatsApp, and can agree t
 
 1. Create a Meta business app, add WhatsApp, verify the business and register a sending number.
 2. Set `WHATSAPP_TOKEN` (a system user token), `WHATSAPP_PHONE_ID`, `WHATSAPP_ACCOUNT_ID`, `WHATSAPP_APP_SECRET` and a `WHATSAPP_VERIFY_TOKEN` you make up.
-3. Set `WEB_ORIGIN` to the live site, then run `pnpm --filter @pehla/api whatsapp-templates`. Meta must approve each template before it can be sent.
+3. Set `WEB_ORIGIN` to the live site, then run `pnpm --filter @cashvapas/api whatsapp-templates`. Meta must approve each template before it can be sent.
 4. Point the app's webhook at `https://<api>/v1/whatsapp/webhook` with the same verify token, and subscribe to `messages`.
 
 Sellers who sell in chats get "Did you get this order?" with Yes and No buttons (`order_claimed`). Their answer comes back through the webhook in step 4 and counts only from the phone number on the startup's account.

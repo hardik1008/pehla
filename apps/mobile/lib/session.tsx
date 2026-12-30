@@ -1,4 +1,4 @@
-import type { User } from "@pehla/shared";
+import type { User } from "@cashvapas/shared";
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { forgetDevice, pushState } from "./push";
 import { api, loadToken, saveToken } from "./api";

@@ -1,6 +1,6 @@
 "use client";
-import { inr, PAYOUT_FLAGS } from "@pehla/shared";
-import { api } from "@pehla/web-ui/api";
+import { inr, PAYOUT_FLAGS } from "@cashvapas/shared";
+import { api } from "@cashvapas/web-ui/api";
 import { useAsk } from "@/components/ask";
 import { when } from "@/components/bits";
 import { byHand, useDesk } from "@/components/shell";

@@ -2,7 +2,7 @@
 
 You need an Apple Developer account and a Google Play account in the company's name, and a free [Expo](https://expo.dev) account.
 
-1. Choose a permanent ID, such as `in.yourcompany.pehla`. It can't change after release.
+1. Choose a permanent ID, such as `in.yourcompany.cashvapas`. It can't change after release.
 2. In `apps/mobile`, run `npx eas init` and note the project ID.
 3. In Expo, set these for the `production` environment: `APP_ID`, `EXPO_PUBLIC_EAS_PROJECT_ID`, `EXPO_PUBLIC_API_URL` (`https://example.com/api`) and `EXPO_PUBLIC_WEB_URL` (`https://example.com`). A store build stops if the ID or address is missing.
 4. Try it on real phones first: `npx eas build --profile preview`. Check sign-in, a store visit, a withdrawal and a notification.

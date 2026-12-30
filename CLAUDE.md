@@ -1,4 +1,4 @@
-# Working on Pehla
+# Working on Cashvapas
 - Money is integer paise, rates are integer basis points. Never use floats for money.
 - Balances change only through `post()` in `apps/api/src/ledger.ts`. Every journal has a unique `ref` and sums to zero.
 - New money flows need tests for: repeats, parallel calls, reversal, and `ledgerIsSound()`.

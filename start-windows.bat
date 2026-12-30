@@ -1,6 +1,6 @@
 @echo off
 setlocal
-title Pehla
+title Cashvapas
 cd /d "%~dp0"
 if not exist package.json (
   echo Unzip the whole folder first, then open start-windows.bat inside it.
@@ -24,12 +24,12 @@ echo The database needs a free Microsoft part. Choose Yes if Windows asks for pe
 curl.exe -fL --retry 3 -o .local\vc_redist.exe "https://aka.ms/vs/17/release/vc_redist.x64.exe" || goto :failed
 start "" /wait .local\vc_redist.exe /install /passive /norestart
 :parts
-echo Getting the parts Pehla needs. The first time takes a few minutes...
+echo Getting the parts Cashvapas needs. The first time takes a few minutes...
 call npx.cmd --yes pnpm@10.28.0 install --frozen-lockfile || goto :failed
 call npx.cmd --yes pnpm@10.28.0 run local %* || goto :failed
 exit /b 0
 :failed
 echo.
-echo Pehla stopped. If you did not stop it yourself, copy the lines above and send them for help.
+echo Cashvapas stopped. If you did not stop it yourself, copy the lines above and send them for help.
 if not defined CI pause
 exit /b 1

@@ -1,4 +1,4 @@
-// Runs all of Pehla on one computer, with its own database. Nothing else needs to be installed.
+// Runs all of Cashvapas on one computer, with its own database. Nothing else needs to be installed.
 //   pnpm local            start, keeping what you did last time
 //   pnpm local --fresh    start again from the sample data
 import EmbeddedPostgres from "embedded-postgres";
@@ -15,14 +15,14 @@ const control = windows ? (await import("@embedded-postgres/windows-x64")).pg_ct
 const ctl = (...a) => spawnSync(control, ["-D", data, "-w", ...a], { stdio: "ignore" }).status === 0;
 if (windows && existsSync(path.join(data, "postmaster.pid"))) ctl("stop", "-m", "fast"); // left behind when the window was closed
 const free = (port) => new Promise((ok) => { const s = createServer(); s.once("error", () => ok(false)); s.listen(port, () => s.close(() => ok(true))); });
-for (const p of [3000, 3001, 4000, DB]) if (!(await free(p))) stop(`Something is already using port ${p}. If Pehla is open in another window, close that first. Otherwise restart the computer and try again.`);
+for (const p of [3000, 3001, 4000, DB]) if (!(await free(p))) stop(`Something is already using port ${p}. If Cashvapas is open in another window, close that first. Otherwise restart the computer and try again.`);
 if (!existsSync("apps/api/.env")) copyFileSync("apps/api/.env.example", "apps/api/.env");
 // A first start that was interrupted leaves half a database behind, so begin again.
 if (process.argv.includes("--fresh") || !existsSync(ready)) { rmSync(ready, { force: true }); rmSync(data, { recursive: true, force: true }); }
 
 let said = "";
 const pg = new EmbeddedPostgres({ databaseDir: data, user: "postgres", password: "local", port: DB, persistent: true, initdbFlags: ["--encoding=UTF8", "--locale=C"], onLog: (m) => { said = (said + m).slice(-3000); }, onError: (e) => e && console.error(String(e)) });
-const env = { ...process.env, DATABASE_URL: `postgres://postgres:local@localhost:${DB}/pehla`, NEXT_TELEMETRY_DISABLED: "1" };
+const env = { ...process.env, DATABASE_URL: `postgres://postgres:local@localhost:${DB}/cashvapas`, NEXT_TELEMETRY_DISABLED: "1" };
 const pnpm = process.env.npm_execpath?.match(/\.c?js$/) ? [process.execPath, process.env.npm_execpath] : null;
 const args = (a) => pnpm ? [pnpm[0], [pnpm[1], ...a], { env, stdio: "inherit" }] : ["pnpm", a, { env, stdio: "inherit", shell: windows }];
 let apps, ending = false;
@@ -38,20 +38,26 @@ try {
   if (!windows) await pg.start();
   else if (!ctl("start", "-l", log, "-o", `-p ${DB}`)) { said += existsSync(log) ? readFileSync(log, "utf8").slice(-3000) : ""; throw new Error("The database did not start."); }
   if (!existsSync(ready)) {
-    const db = pg.getPgClient(); await db.connect(); await db.query("create database pehla"); await db.end(); console.log("Adding sample startups and orders...");
-    if (spawnSync(...args(["--filter", "@pehla/api", "seed"])).status !== 0) throw new Error("The sample data could not be added.");
+    const db = pg.getPgClient(); await db.connect(); await db.query("create database cashvapas"); await db.end(); console.log("Adding sample startups and orders...");
+    if (spawnSync(...args(["--filter", "@cashvapas/api", "seed"])).status !== 0) throw new Error("The sample data could not be added.");
     writeFileSync(ready, "");
-  } else if (spawnSync(...args(["--filter", "@pehla/api", "migrate"])).status !== 0) throw new Error("The database could not be updated to this version.");
-} catch (e) { console.error(said); console.error(e ?? "The database did not start."); console.error("\nPehla could not start. Copy the lines above and send them to whoever is helping you."); await end(1); }
+  } else {
+    // The app had another name before December 2026. Keep the data of anyone who started it then.
+    const db = pg.getPgClient(); await db.connect(); const names = (await db.query("select datname from pg_database")).rows.map((r) => r.datname);
+    if (names.includes("pehla") && !names.includes("cashvapas")) await db.query("alter database pehla rename to cashvapas");
+    await db.end();
+    if (spawnSync(...args(["--filter", "@cashvapas/api", "migrate"])).status !== 0) throw new Error("The database could not be updated to this version.");
+  }
+} catch (e) { console.error(said); console.error(e ?? "The database did not start."); console.error("\nCashvapas could not start. Copy the lines above and send them to whoever is helping you."); await end(1); }
 // In a group of their own on Mac and Linux, so stopping reaches every part.
-const [cmd, list, opts] = args(["--parallel", "--filter", "@pehla/api", "--filter", "@pehla/web", "--filter", "@pehla/admin", "dev"]);
+const [cmd, list, opts] = args(["--parallel", "--filter", "@cashvapas/api", "--filter", "@cashvapas/web", "--filter", "@cashvapas/admin", "dev"]);
 apps = spawn(cmd, list, { ...opts, detached: !windows });
 apps.on("exit", (code) => end(code ?? 0));
 const up = async (url) => { for (let i = 0; i < 180 && !ending; i++) { try { if ((await fetch(url, { signal: AbortSignal.timeout(60_000) })).ok) return true; } catch { /* not yet */ } await new Promise((r) => setTimeout(r, 1000)); } return false; };
 const all = (await Promise.all(["http://localhost:4000/readyz", "http://localhost:3000", "http://localhost:3001"].map(up))).every(Boolean);
 if (!ending) console.log(all ? `
 ============================================================
- Pehla is running. Keep this window open.
+ Cashvapas is running. Keep this window open.
 
  Shop            http://localhost:3000         student@campus.example
  Founder studio  http://localhost:3000/studio  founder@campus.example

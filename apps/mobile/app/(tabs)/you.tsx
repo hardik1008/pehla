@@ -1,4 +1,4 @@
-import type { Notifications } from "@pehla/shared";
+import type { Notifications } from "@cashvapas/shared";
 import { useCallback, useState } from "react";
 import { router, useFocusEffect } from "expo-router";
 import * as WebBrowser from "expo-web-browser";

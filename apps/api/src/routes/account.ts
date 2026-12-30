@@ -1,5 +1,5 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import type { Security } from "@pehla/shared";
+import type { Security } from "@cashvapas/shared";
 import { z } from "zod";
 import * as auth from "../auth";
 import { config } from "../config";

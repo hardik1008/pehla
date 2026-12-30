@@ -1,13 +1,13 @@
 "use client";
-import { countdown, dropState, inr, matchesSvg, pct, type Drop, type Drops as DropList, type MyDrops, type Visit } from "@pehla/shared";
+import { countdown, dropState, inr, matchesSvg, pct, type Drop, type Drops as DropList, type MyDrops, type Visit } from "@cashvapas/shared";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api } from "@pehla/web-ui/api";
+import { api } from "@cashvapas/web-ui/api";
 import { PushCard } from "./push";
 import { Leave } from "./leave";
 import { Photo } from "./ui";
-import { useUser } from "@pehla/web-ui/user";
+import { useUser } from "@cashvapas/web-ui/user";
 
 /** Live and upcoming drops. Polls while the tab is visible; the API answers everyone from a one-second cache. */
 export function Drops({ first, slug, sharedBy }: { first: DropList; slug?: string; sharedBy?: string }) {

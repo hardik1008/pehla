@@ -1,6 +1,6 @@
 "use client";
-import type { AdminReview } from "@pehla/shared";
-import { api } from "@pehla/web-ui/api";
+import type { AdminReview } from "@cashvapas/shared";
+import { api } from "@cashvapas/web-ui/api";
 import { useCallback, useEffect, useState } from "react";
 import { useAsk } from "@/components/ask";
 import { day } from "@/components/bits";

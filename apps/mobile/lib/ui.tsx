@@ -1,4 +1,4 @@
-import { labelSvg, palette, type Category, type Offer } from "@pehla/shared";
+import { labelSvg, palette, type Category, type Offer } from "@cashvapas/shared";
 import * as Haptics from "expo-haptics";
 import { memo } from "react";
 import { ActivityIndicator, Image, Platform, Pressable, StyleSheet, Text as T, TextInput, View, type TextInputProps, type TextProps } from "react-native";

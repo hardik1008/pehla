@@ -1,4 +1,4 @@
-import type { Offer, Page } from "@pehla/shared";
+import type { Offer, Page } from "@cashvapas/shared";
 // The feed is the same for everyone, so a short shared cache absorbs traffic spikes. Bounded so odd searches can't fill memory.
 const cache = new Map<string, { until: number; value: Promise<Page<Offer>> }>();
 export const clearFeedCache = () => cache.clear();

@@ -1,7 +1,7 @@
 "use client";
-import type { AdminCampus } from "@pehla/shared";
-import { api } from "@pehla/web-ui/api";
-import { Field } from "@pehla/web-ui/form";
+import type { AdminCampus } from "@cashvapas/shared";
+import { api } from "@cashvapas/web-ui/api";
+import { Field } from "@cashvapas/web-ui/form";
 import { useCallback, useEffect, useState } from "react";
 import { SITE } from "@/components/bits";
 import { useDesk } from "@/components/shell";

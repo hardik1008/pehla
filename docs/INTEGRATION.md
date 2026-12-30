@@ -1,12 +1,12 @@
-# Connect a store to Pehla
+# Connect a store to Cashvapas
 
 Every store goes through the same engine (`apps/api/src/connect`). It sends shoppers out with a code, hears about their orders, and hides the store's offers whenever that stops working.
 
 | How they sell | Shoppers are sent with | Orders come back by |
 |---|---|---|
-| Shopify | `pehla_click` in the address | Webhooks for paid, cancelled and refunded orders |
-| WooCommerce | `pehla_click` in the address | The "Order updated" webhook |
-| Own website | `pehla_click` in the address | Signed calls from their server |
+| Shopify | `cashvapas_click` in the address | Webhooks for paid, cancelled and refunded orders |
+| WooCommerce | `cashvapas_click` in the address | The "Order updated" webhook |
+| Own website | `cashvapas_click` in the address | Signed calls from their server |
 | Instagram, WhatsApp | A six-letter code | The founder types the code and amount in the studio, or answers yes when the shopper says they paid |
 | Bigger stores, through an affiliate network | The network's link, with our code as the sub ID | The network's postback |
 
@@ -27,24 +27,24 @@ A person decides instead of the clock when the shopper has already won three tim
 **Sellers who keep getting it wrong.** The team gets an alert when, in 90 days, we sided with the shopper twice, the seller left three claims unanswered, or half of six or more orders came back. The store's page in the admin app shows the counts. Suspending is always a person's decision.
 
 ## Own website
-Save `pehla_click` in a first-party cookie for 30 days and copy it onto the order at checkout. When payment succeeds, call us from your **server**. Founders see this guide at `/connect-guide`.
+Save `cashvapas_click` in a first-party cookie for 30 days and copy it onto the order at checkout. When payment succeeds, call us from your **server**. Founders see this guide at `/connect-guide`.
 
 ```js
 import { createHmac } from "node:crypto";
-async function tellPehla(path, data) {
+async function tellCashvapas(path, data) {
   const body = JSON.stringify(data), ts = Math.floor(Date.now() / 1000).toString();
-  const res = await fetch(process.env.PEHLA_API + path, { method: "POST", body, headers: {
+  const res = await fetch(process.env.CASHVAPAS_API + path, { method: "POST", body, headers: {
     "content-type": "application/json",
-    "x-pehla-brand": process.env.PEHLA_BRAND_ID,
-    "x-pehla-timestamp": ts,
-    "x-pehla-signature": createHmac("sha256", process.env.PEHLA_SECRET).update(`${ts}.${body}`).digest("hex"),
+    "x-cashvapas-brand": process.env.CASHVAPAS_BRAND_ID,
+    "x-cashvapas-timestamp": ts,
+    "x-cashvapas-signature": createHmac("sha256", process.env.CASHVAPAS_SECRET).update(`${ts}.${body}`).digest("hex"),
   }});
-  if (!res.ok) throw new Error(`Pehla ${res.status}: ${await res.text()}`);
+  if (!res.ok) throw new Error(`Cashvapas ${res.status}: ${await res.text()}`);
   return res.json();
 }
-await tellPehla("/v1/orders", { clickId, orderId: "1042", amountPaise: 54000 }); // ₹540, without delivery
-await tellPehla("/v1/orders/refund", { orderId: "1042", refundId: "r1", amountPaise: 18000 }); // part of it
-await tellPehla("/v1/orders/reverse", { orderId: "1042" }); // all of it
+await tellCashvapas("/v1/orders", { clickId, orderId: "1042", amountPaise: 54000 }); // ₹540, without delivery
+await tellCashvapas("/v1/orders/refund", { orderId: "1042", refundId: "r1", amountPaise: 18000 }); // part of it
+await tellCashvapas("/v1/orders/reverse", { orderId: "1042" }); // all of it
 ```
 
 | Answer | Meaning | Do |
@@ -58,6 +58,8 @@ await tellPehla("/v1/orders/reverse", { orderId: "1042" }); // all of it
 | 429, 5xx, timeout | Temporary | Retry with increasing waits. Retries are safe |
 
 ## Affiliate networks
+For what each big store allows, see [big stores](BIG-STORES.md).
+
 Partner stores are added in the admin app. The tracking link needs `{click}` where the sub ID goes, and can use `{url}` for the landing page. The app then shows a postback address with a password in it. Networks name their fields differently, so the four names are set per store. Cashback goes on hold like any other, and unlocks only while the partner's paid balance covers it.
 
 ## Not yet tried with real services

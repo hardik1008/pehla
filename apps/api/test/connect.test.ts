@@ -47,11 +47,11 @@ const steps = async () => Object.fromEntries((await founder.call("GET", "/v1/stu
 const state = async () => (await q(pool, "select status, problem_kind, fail_streak from connections where brand_id = $1", [brandId]))[0];
 const goLive = () => admin.call("POST", `/v1/admin/offers/${offerId}/status`, { status: "live" });
 const connect = (method: string, extra: object = {}) => founder.call("POST", "/v1/studio/connect", { method, ...extra });
-const clickIn = (url: string) => new URL(url).searchParams.get("pehla_click")!;
+const clickIn = (url: string) => new URL(url).searchParams.get("cashvapas_click")!;
 const testLink = async () => (await founder.call("POST", "/v1/studio/connect/test", {})).json();
 const shop = async (who: Me) => (await who.call("POST", "/v1/clicks", { offerId })).json();
 const shopify = (topic: string, body: object, secret = SECRET) => { const payload = JSON.stringify(body); return app.inject({ method: "POST", url: `/v1/hooks/${brandId}`, payload, headers: { "content-type": "application/json", "x-shopify-topic": topic, "x-shopify-hmac-sha256": createHmac("sha256", secret).update(payload).digest("base64") } }); };
-const paid = (id: number, click: string, rupees = "500.00") => shopify("orders/paid", { id, currency: "INR", subtotal_price: rupees, total_price: "580.00", landing_site: `/shop?x=1&pehla_click=${click}&utm_source=pehla`, note_attributes: [], email: "private@buyer.example" });
+const paid = (id: number, click: string, rupees = "500.00") => shopify("orders/paid", { id, currency: "INR", subtotal_price: rupees, total_price: "580.00", landing_site: `/shop?x=1&cashvapas_click=${click}&utm_source=cashvapas`, note_attributes: [], email: "private@buyer.example" });
 async function certifyShopify() {
   await connect("shopify", { secret: SECRET }); const t = clickIn((await testLink()).url);
   await paid(900 + n, t); await shopify("orders/cancelled", { id: 900 + n }); await goLive(); clearFeedCache();
@@ -68,7 +68,7 @@ test("no store reaches shoppers before it passes every step", async () => {
   expect((await goLive()).json().code).toBe("not_connected");
   const { secret } = (await connect("api")).json(), t = await testLink(), click = clickIn(t.url);
   expect(await steps()).toEqual({ link: true, order: false, repeat: false, return: false });
-  const send = (path: string, body: object, s = secret) => { const payload = JSON.stringify(body), ts = String(Math.floor(Date.now() / 1000)); return app.inject({ method: "POST", url: path, payload, headers: { "content-type": "application/json", "x-pehla-brand": brandId, "x-pehla-timestamp": ts, "x-pehla-signature": signBody(s, ts, payload) } }); };
+  const send = (path: string, body: object, s = secret) => { const payload = JSON.stringify(body), ts = String(Math.floor(Date.now() / 1000)); return app.inject({ method: "POST", url: path, payload, headers: { "content-type": "application/json", "x-cashvapas-brand": brandId, "x-cashvapas-timestamp": ts, "x-cashvapas-signature": signBody(s, ts, payload) } }); };
   const order = { clickId: click, orderId: "T1", amountPaise: 100_00 };
   expect((await send("/v1/orders", order, "wrong")).statusCode).toBe(401);
   expect((await send("/v1/orders", order)).json().status).toBe("test");
@@ -89,8 +89,8 @@ test("changing the connection sends the store back to certification", async () =
 });
 test("Shopify: only signed orders count, on goods only, however often they're sent", async () => {
   await certifyShopify(); const me = await login(), { url } = await shop(me), click = clickIn(url);
-  expect(url).toContain("x=1"); expect(url).toContain("utm_source=pehla");
-  const body = { id: 1, currency: "INR", subtotal_price: "500.00", landing_site: `/?pehla_click=${click}` };
+  expect(url).toContain("x=1"); expect(url).toContain("utm_source=cashvapas");
+  const body = { id: 1, currency: "INR", subtotal_price: "500.00", landing_site: `/?cashvapas_click=${click}` };
   expect((await shopify("orders/paid", body, "forged-secret")).statusCode).toBe(401);
   expect((await app.inject({ method: "POST", url: `/v1/hooks/${brandId}`, payload: body })).statusCode).toBe(401);
   await Promise.all(Array.from({ length: 8 }, () => paid(1, click)));
@@ -100,7 +100,7 @@ test("Shopify: only signed orders count, on goods only, however often they're se
   expect((await shopify("products/update", { id: 4 })).json().status).toBe("ignored");
   // The cart attribute wins over the landing page, and nonsense in it is ignored.
   const second = clickIn((await shop(me)).url);
-  await shopify("orders/paid", { ...body, id: 5, note_attributes: [{ name: "pehla_click", value: second }] });
+  await shopify("orders/paid", { ...body, id: 5, note_attributes: [{ name: "cashvapas_click", value: second }] });
   expect((await q(pool, "select click_id from conversions where brand_id = $1 and external_id = '5'", [brandId]))[0].click_id).toBe(second);
   // Buyer details never reach our records.
   expect(JSON.stringify(await q(pool, "select * from inbound where brand_id = $1", [brandId]))).not.toContain("private@");
@@ -121,7 +121,7 @@ test("part refunds shrink cashback exactly once, and a full one cancels it", asy
 test("WooCommerce: attribution, delivery charges, refunds listed on the order", async () => {
   const { secret } = (await connect("woocommerce")).json(), t = clickIn((await testLink()).url);
   const send = (o: object, topic = "order.updated") => { const payload = JSON.stringify(o); return app.inject({ method: "POST", url: `/v1/hooks/${brandId}`, payload, headers: { "content-type": "application/json", "x-wc-webhook-topic": topic, "x-wc-webhook-signature": createHmac("sha256", secret).update(payload).digest("base64") } }); };
-  const order = (id: number, click: string, over = {}) => ({ id, status: "processing", currency: "INR", total: "560.00", shipping_total: "50.00", shipping_tax: "10.00", refunds: [], meta_data: [{ key: "_wc_order_attribution_session_entry", value: `${SITE}/shop?pehla_click=${click}` }], ...over });
+  const order = (id: number, click: string, over = {}) => ({ id, status: "processing", currency: "INR", total: "560.00", shipping_total: "50.00", shipping_tax: "10.00", refunds: [], meta_data: [{ key: "_wc_order_attribution_session_entry", value: `${SITE}/shop?cashvapas_click=${click}` }], ...over });
   expect((await app.inject({ method: "POST", url: `/v1/hooks/${brandId}`, payload: "webhook_id=12", headers: { "content-type": "application/x-www-form-urlencoded" } })).statusCode).toBe(200); // the hello when a webhook is saved
   await send(order(1, t)); await send(order(1, t, { status: "cancelled" })); expect((await state()).status).toBe("live"); await goLive();
   const me = await login(), click = clickIn((await shop(me)).url);
@@ -159,7 +159,7 @@ test("chat sellers: the shopper's code links the order", async () => {
   await founder.call("POST", `/v1/studio/orders/${orders[0].id}/cancel`, {}); expect(await pending(me)).toBe(0);
 });
 test("the link checker spots redirects that lose the code, and tells a blocked visit from a broken page", async () => {
-  const at = (p: string) => checkLink(`${SITE}${p}?pehla_click=00000000-0000-4000-8000-000000000000`);
+  const at = (p: string) => checkLink(`${SITE}${p}?cashvapas_click=00000000-0000-4000-8000-000000000000`);
   page = (r, s) => { const [p, qs] = r.url!.split("?"); if (p === "/keep") s.writeHead(302, { location: `/final?${qs}` }); else if (p === "/lose") s.writeHead(301, { location: "/final" }); else if (p === "/loop") s.writeHead(302, { location: `/loop?${qs}` }); else if (p === "/gone") s.writeHead(404); else if (p === "/bots") s.writeHead(403); s.end(); };
   expect(await at("/keep")).toMatchObject({ ok: true }); expect(await at("/lose")).toMatchObject({ ok: false, note: expect.stringContaining("drops our tracking code") }); expect(await at("/loop")).toMatchObject({ ok: false }); expect(await at("/gone")).toMatchObject({ ok: false }); expect(await at("/bots")).toMatchObject({ ok: true });
 });
@@ -175,7 +175,7 @@ test("it recognises what a store runs on", async () => {
   expect(d("https://a.example", '<script src="https://cdn.shopify.com/s/x.js">')).toBe("shopify"); expect(d("https://a.example", "", { "x-shopid": "1" })).toBe("shopify"); expect(d("https://a.example", '<link href="/wp-content/plugins/woocommerce/a.css">')).toBe("woocommerce");
   expect(d("https://www.instagram.com/tapri")).toBe("manual"); expect(d("https://a.example")).toBe("api"); expect(d("https://notinstagram.com/")).toBe("api"); expect(detect("https://a.example", null)).toBe("api");
   page = (_r, s) => { s.end('<img src="https://cdn.shopify.com/x.png">'); }; expect((await founder.call("POST", "/v1/studio/connect/detect", {})).json()).toEqual({ method: "shopify", opened: true });
-  expect(Object.values(ADAPTERS).every((a) => a.steps.includes("order"))).toBe(true);
+  expect(Object.entries(ADAPTERS).filter(([, a]) => !(a.steps as string[]).includes("order")).map(([k]) => k)).toEqual(["tag"]); // never reports orders, so it can never give cashback
 });
 test("a store whose page breaks is hidden after three failed checks, and returns by itself", async () => {
   await certifyShopify(); const me = await login(), due = () => pool.query("update connections set next_check_at = now() where brand_id = $1", [brandId]), check = async () => { await due(); await checkHealth(); };

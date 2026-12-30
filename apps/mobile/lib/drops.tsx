@@ -1,4 +1,4 @@
-import { countdown, dropState, inr, matchesSvg, pct, type Drop, type MyDrops } from "@pehla/shared";
+import { countdown, dropState, inr, matchesSvg, pct, type Drop, type MyDrops } from "@cashvapas/shared";
 import { router, useFocusEffect } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AppState, Pressable, View } from "react-native";

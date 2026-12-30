@@ -1,4 +1,4 @@
-import type { Drop } from "@pehla/shared";
+import type { Drop } from "@cashvapas/shared";
 import type { PoolClient } from "pg";
 import { pool, q, tx } from "./db";
 import { conflict, notFound } from "./errors";
@@ -11,7 +11,7 @@ const GRACE_MINUTES = 15; // Stores may report an order a little late. The shopp
 const MAX_ATTEMPTS = 3;
 
 export async function listDrops(): Promise<Drop[]> {
-  const rows = await q(pool, `select d.*, o.public_bps, o.member_bps, o.order_cap_paise, o.title, b.slug, b.name, b.tagline, b.category, b.palette, b.photos, b.customers, b.rating_sum, b.rating_count, b.kind
+  const rows = await q(pool, `select d.*, o.public_bps, o.member_bps, o.order_cap_paise, o.title, b.slug, b.name, b.tagline, b.category, b.palette, b.photos, b.customers, b.rating_sum, b.rating_count, b.kind, b.reward
     from drops d join offers o on o.id = d.offer_id join brands b on b.id = o.brand_id left join accounts a on a.kind = 'brand_funds' and a.owner_id = b.id
     where d.status = 'approved' and d.ends_at > now() and d.starts_at < now() + interval '14 days' and ${OFFER_IS_OPEN}
     order by (d.taken >= d.slots), d.starts_at limit 30`);

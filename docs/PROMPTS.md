@@ -93,4 +93,4 @@ Add this to the end of any prompt:
 > Add passkey sign-in and confirmation to the Expo app for iOS and Android, using the same server endpoints. Set up the domain association files. Test on real phones.
 
 ### 27. Browser extension
-> Build a small extension that tells a shopper when the shop they are on gives cashback on Pehla, and activates it in one click. Read only the shop's address, and only for shops on our list. Never replace another site's referral.
+> Build a small extension that tells a shopper when the shop they are on gives cashback on Cashvapas, and activates it in one click. Read only the shop's address, and only for shops on our list. Never replace another site's referral.

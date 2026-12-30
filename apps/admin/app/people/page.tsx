@@ -1,6 +1,6 @@
 "use client";
-import { inr, type AdminPerson } from "@pehla/shared";
-import { api } from "@pehla/web-ui/api";
+import { inr, type AdminPerson } from "@cashvapas/shared";
+import { api } from "@cashvapas/web-ui/api";
 import { useState } from "react";
 import { useAsk } from "@/components/ask";
 import { day, Tag } from "@/components/bits";

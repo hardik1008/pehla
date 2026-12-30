@@ -1,4 +1,4 @@
-import { inr, type SellerRecord } from "@pehla/shared";
+import { inr, type SellerRecord } from "@cashvapas/shared";
 import { config } from "./config";
 import { pool, q, tx } from "./db";
 import { bad, conflict, HttpError, notFound } from "./errors";

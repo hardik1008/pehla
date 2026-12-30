@@ -1,6 +1,6 @@
 import { generateAuthenticationOptions, generateRegistrationOptions, verifyAuthenticationResponse, verifyRegistrationResponse } from "@simplewebauthn/server";
 import type { FastifyReply, FastifyRequest } from "fastify";
-import type { User } from "@pehla/shared";
+import type { User } from "@cashvapas/shared";
 import { randomInt } from "node:crypto";
 import type { PoolClient } from "pg";
 import { config, isProd } from "./config";
@@ -34,7 +34,7 @@ export async function sendCode(to: Identifier, purpose: "login" | "confirm" | "l
   });
   try {
     if ("phone" in to) { if (whatsappReady) await sendWhatsappCode(to.phone, code); }
-    else await sendMail(to.email, `${code} is your Pehla code`, `Your code is ${code}. It works for 10 minutes, only in the browser or app where you asked for it.\n\nPehla will never ask you for this code by phone or message. If you didn't ask for it, ignore this email.`);
+    else await sendMail(to.email, `${code} is your Cashvapas code`, `Your code is ${code}. It works for 10 minutes, only in the browser or app where you asked for it.\n\nCashvapas will never ask you for this code by phone or message. If you didn't ask for it, ignore this email.`);
   } catch { throw new HttpError(502, "not_sent", "phone" in to ? "We couldn’t reach that number on WhatsApp. Check it, or use your email." : "We couldn’t send the email. Try again in a moment."); }
   return { challengeId: id, devCode: isProd ? undefined : code };
 }
@@ -55,10 +55,10 @@ async function fromEmail(c: PoolClient, email: string) {
 function deviceLabel(req: FastifyRequest) {
   const ua = req.headers["user-agent"] ?? "", find = (o: Record<string, string>) => Object.entries(o).find(([k]) => new RegExp(k).test(ua))?.[1];
   const os = find({ "iPhone|iOS|CFNetwork": "iPhone", iPad: "iPad", "Android|okhttp": "Android", Windows: "Windows", "Mac OS": "Mac", Linux: "Linux" }) ?? "Unknown device";
-  return req.headers["x-client"] === "mobile" ? `Pehla app on ${os}` : `${find({ "Edg/": "Edge", "OPR/": "Opera", "SamsungBrowser": "Samsung Internet", "Firefox/|FxiOS": "Firefox", "Chrome/|CriOS": "Chrome", "Safari/": "Safari" }) ?? "Browser"} on ${os}`;
+  return req.headers["x-client"] === "mobile" ? `Cashvapas app on ${os}` : `${find({ "Edg/": "Edge", "OPR/": "Opera", "SamsungBrowser": "Samsung Internet", "Firefox/|FxiOS": "Firefox", "Chrome/|CriOS": "Chrome", "Safari/": "Safari" }) ?? "Browser"} on ${os}`;
 }
 async function openSession(c: PoolClient, req: FastifyRequest, u: any, passkey: boolean) {
-  if (u.blocked_at) throw new HttpError(403, "blocked", "This account is closed to new sign-ins. Contact the Pehla team.");
+  if (u.blocked_at) throw new HttpError(403, "blocked", "This account is closed to new sign-ins. Contact the Cashvapas team.");
   const t = token(), label = deviceLabel(req);
   const [before] = await q(c, "select 1 from sessions where user_id = $1 limit 1", [u.id]);
   const [s] = await q(c, `insert into sessions (token_hash, user_id, expires_at, label, confirmed_at, passkey) values ($1,$2, now() + make_interval(hours => $3), $4, now(), $5) returning id`,
@@ -120,7 +120,7 @@ export async function requireConfirmed(req: FastifyRequest): Promise<Session> {
 const hasPasskey = async (userId: string) => !!(await q(pool, "select 1 from passkeys where user_id = $1 limit 1", [userId])).length;
 export async function requireAdmin(req: FastifyRequest): Promise<User> {
   const s = await requireSession(req);
-  if (s.user.role !== "admin") throw new HttpError(403, "forbidden", "This page is for the Pehla team.");
+  if (s.user.role !== "admin") throw new HttpError(403, "forbidden", "This page is for the Cashvapas team.");
   if (!s.passkey) {
     if (await hasPasskey(s.user.id)) throw new HttpError(403, "passkey_required", "Admins sign in with a passkey. Sign out, then use yours.");
     if (isProd) throw new HttpError(403, "passkey_required", "Admins need a passkey. Add one to continue.");
@@ -129,6 +129,8 @@ export async function requireAdmin(req: FastifyRequest): Promise<User> {
 }
 /** For admin actions that move money or lock someone out. */
 export async function requireAdminConfirmed(req: FastifyRequest): Promise<User> { await requireAdmin(req); return (await requireConfirmed(req)).user; }
+/** Some stores don't allow their links in a mobile app. */
+export const fromApp = (req: FastifyRequest) => req.headers["x-client"] === "mobile";
 /** Cookie sessions only accept writes that come from our own site. */
 export function checkOrigin(req: FastifyRequest) {
   if (["GET", "HEAD", "OPTIONS"].includes(req.method) || bearer(req) || !req.cookies[cookieName(req)]) return;
@@ -155,11 +157,11 @@ export async function link(s: Session, challengeId: string, code: string, whatsa
       const [u] = "email" in who
         ? await q(c, "update users set email = $2, is_member = $3, role = $4, campus_id = $5 where id = $1 and email is null returning *", [s.user.id, who.email, is!.isMember, is!.role, is!.campusId])
         : await q(c, "update users set phone = $2, whatsapp_at = case when $3 then now() end where id = $1 and phone is null returning *", [s.user.id, who.phone, whatsapp]);
-      if (!u) throw conflict("already_set", "Your account already has one. Contact the Pehla team to change it.");
+      if (!u) throw conflict("already_set", "Your account already has one. Contact the Cashvapas team to change it.");
       await emit(c, "security.changed", challengeId, u.id, { what: "email" in who ? `${who.email} was added` : `A number ending ${who.phone.slice(-4)} was added` });
       return toUser(u);
     });
-  } catch (e: any) { if (e.code === "23505") throw conflict("taken", "That already belongs to another Pehla account."); throw e; }
+  } catch (e: any) { if (e.code === "23505") throw conflict("taken", "That already belongs to another Cashvapas account."); throw e; }
 }
 
 // ---- passkeys ----
@@ -180,7 +182,7 @@ async function checkPasskeyChange(s: Session) {
 export async function passkeyAddOptions(s: Session) {
   await checkPasskeyChange(s);
   const mine = await q(pool, "select id, transports from passkeys where user_id = $1", [s.user.id]);
-  const options = await generateRegistrationOptions({ rpName: "Pehla", rpID, userName: s.user.email ?? s.user.phone!, userID: new Uint8Array(Buffer.from(s.user.id)), attestationType: "none", excludeCredentials: mine, authenticatorSelection: { residentKey: "required", userVerification: "required" } });
+  const options = await generateRegistrationOptions({ rpName: "Cashvapas", rpID, userName: s.user.email ?? s.user.phone!, userID: new Uint8Array(Buffer.from(s.user.id)), attestationType: "none", excludeCredentials: mine, authenticatorSelection: { residentKey: "required", userVerification: "required" } });
   return { challengeId: await saveChallenge("passkey_add", options.challenge, s.user.id), options };
 }
 export async function addPasskey(req: FastifyRequest, s: Session, challengeId: string, response: any) {

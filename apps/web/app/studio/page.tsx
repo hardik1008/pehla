@@ -1,9 +1,9 @@
 "use client";
-import { inr, pct, type Connection, type Studio } from "@pehla/shared";
+import { inr, pct, type Connection, type Studio } from "@cashvapas/shared";
 import { useCallback, useEffect, useState } from "react";
-import { useRequireUser } from "@pehla/web-ui/user";
-import { api } from "@pehla/web-ui/api";
-import { Bars } from "@pehla/web-ui/bars";
+import { useRequireUser } from "@cashvapas/web-ui/user";
+import { api } from "@cashvapas/web-ui/api";
+import { Bars } from "@cashvapas/web-ui/bars";
 import { ConnectStore } from "./connect";
 import { BrandForm, DropForm, OfferForm } from "./forms";
 import { Funds, Promote } from "./funds";
@@ -26,7 +26,7 @@ export default function StudioPage() {
   const bad = !link || link.status !== "live";
   return <section className="band studio"><div className="subnav" role="navigation" aria-label="Studio">{TABS.map(([id, name]) => <button key={id} aria-current={tab === id ? "page" : undefined} onClick={() => go(id)}>{name}{id === "store" && bad && <i className="dot" role="img" aria-label="needs attention" />}{id === "orders" && s.missing > 0 && <b className="count" aria-label={`${s.missing} to answer`}>{s.missing}</b>}</button>)}</div>
     {tab === "overview" && <h1>{b.name}</h1>}
-    {b.status === "review" && <p className="note" style={{ margin: "14px 0" }}>We’re checking your startup. You can connect your store and set up offers while you wait.</p>}{b.status === "suspended" && <p className="error">Your startup is hidden. Contact the Pehla team.</p>}
+    {b.status === "review" && <p className="note" style={{ margin: "14px 0" }}>We’re checking your startup. You can connect your store and set up offers while you wait.</p>}{b.status === "suspended" && <p className="error">Your startup is hidden. Contact the Cashvapas team.</p>}
     {b.status === "approved" && b.fundsPaise <= 0 && <p className="error">You’re out of funds, so your offers are hidden. Add money to show them again.</p>}
     {bad && tab !== "store" && link !== undefined && <p className="note" style={{ margin: "14px 0" }}>{link?.status === "failing" ? link.problem : "Shoppers can’t see you until your store is connected."} <button className="link" style={{ padding: 0, minHeight: 0 }} onClick={() => go("store")}>{link ? "Finish connecting" : "Connect it"}</button></p>}
     {error && <p role="alert" className="error">{error}</p>}

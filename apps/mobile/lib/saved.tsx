@@ -1,5 +1,5 @@
 import { router } from "expo-router";
-import { lastWins } from "@pehla/shared";
+import { lastWins } from "@cashvapas/shared";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { Pressable } from "react-native";
 import Svg, { Path } from "react-native-svg";

@@ -1,11 +1,11 @@
 "use client";
-import { pct, type Backed } from "@pehla/shared";
+import { back, type Backed } from "@cashvapas/shared";
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { Save } from "@/components/save";
 import { Matchbox, Photo, Star } from "@/components/ui";
-import { useRequireUser } from "@pehla/web-ui/user";
-import { api } from "@pehla/web-ui/api";
+import { useRequireUser } from "@cashvapas/web-ui/user";
+import { api } from "@cashvapas/web-ui/api";
 export default function BackedPage() {
   const user = useRequireUser(), [d, setD] = useState<Backed>(), [error, setError] = useState("");
   const load = useCallback(() => api.backed().then(setD, (e) => setError(e.message)), []);
@@ -14,7 +14,7 @@ export default function BackedPage() {
   return <><section className="band"><h1>Startups you backed</h1>
       {d.backed.length ? <ul className="kept">{d.backed.map((b) => <li key={b.brand.slug}><Link href={`/b/${b.brand.slug}`}><Matchbox brand={b.brand} number={b.number} /></Link><p className="soft">{b.orders === 1 ? "One order" : `${b.orders} orders`} since {new Date(b.since).toLocaleDateString("en-IN", { month: "long", year: "numeric" })}</p><Review slug={b.brand.slug} name={b.brand.name} first={b.review} done={load} /></li>)}</ul>
         : <div className="empty" style={{ marginTop: 24 }}><p>Your first order gets you a numbered label. The lower the number, the earlier you were.</p><Link href="/" className="btn">Find something to buy</Link></div>}</section>
-    <section className="band" style={{ paddingTop: 0 }}><h2>Saved</h2>{d.saved.length ? <div className="grid">{d.saved.map(({ brand: b, publicBps }) => <article key={b.slug} className="card"><div className="pic"><Photo brand={b} /></div><Save slug={b.slug} name={b.name} /><h3><Link href={`/b/${b.slug}`}>{b.name}</Link></h3><p>{b.tagline}</p><p className="rate">{publicBps ? <strong>{pct(publicBps)} back</strong> : "No cashback right now"}</p></article>)}</div>
+    <section className="band" style={{ paddingTop: 0 }}><h2>Saved</h2>{d.saved.length ? <div className="grid">{d.saved.map(({ brand: b, publicBps }) => <article key={b.slug} className="card"><div className="pic"><Photo brand={b} /></div><Save slug={b.slug} name={b.name} /><h3><Link href={`/b/${b.slug}`}>{b.name}</Link></h3><p>{b.tagline}</p><p className="rate">{publicBps ? <strong>{back(publicBps, b.reward)}</strong> : "No cashback right now"}</p></article>)}</div>
       : <p>Tap the heart on any startup to keep it here. We’ll tell you when it has a drop coming.</p>}</section></>;
 }
 function Review({ slug, name, first, done }: { slug: string; name: string; first: { rating: number; body: string } | null; done: () => void }) {

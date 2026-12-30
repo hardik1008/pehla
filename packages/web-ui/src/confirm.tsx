@@ -1,5 +1,5 @@
 "use client";
-import type { CodeSent } from "@pehla/shared";
+import type { CodeSent } from "@cashvapas/shared";
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { api } from "./api";
 import { passkeyConfirm, passkeysWork } from "./passkey";

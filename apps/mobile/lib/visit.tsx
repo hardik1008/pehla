@@ -1,4 +1,4 @@
-import type { Visit } from "@pehla/shared";
+import type { Visit } from "@cashvapas/shared";
 import * as Clipboard from "expo-clipboard";
 import * as WebBrowser from "expo-web-browser";
 import { createContext, useCallback, useContext, useState } from "react";

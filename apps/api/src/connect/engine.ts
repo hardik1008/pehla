@@ -1,6 +1,6 @@
 import { randomInt } from "node:crypto";
 import type { PoolClient } from "pg";
-import type { Connection } from "@pehla/shared";
+import type { Connection } from "@cashvapas/shared";
 import { seal, token, unseal } from "../crypto";
 import { pool, q, tx, type Db } from "../db";
 import { bad, HttpError, notFound } from "../errors";
@@ -20,7 +20,9 @@ export async function setUp(brandId: string, method: Method, rawSettings: unknow
     // Any change of method or settings has to be proven again before shoppers are sent there.
     await c.query(`insert into connections (brand_id, method, settings) values ($1,$2,$3) on conflict (brand_id) do update
       set method = excluded.method, settings = excluded.settings, status = 'setup', checks = '{}', certified_at = null, test_click = null, fail_streak = 0, problem = null, problem_kind = null`, [brandId, method, settings]);
-    if (method === "manual") return { secret: null };
+    // Nothing will ever be reported to us, so there is nothing to prove.
+    if (!a.steps.length) await c.query("update connections set status = 'live', certified_at = now() where brand_id = $1", [brandId]);
+    if (method === "manual" || !a.verify && !a.steps.length) return { secret: null };
     const secret = pastedSecret ?? `pk_${token(32)}`;
     await c.query("update brands set secret_enc = $2 where id = $1", [brandId, seal(secret)]);
     return { secret: pastedSecret ? null : secret };
@@ -42,6 +44,7 @@ export async function startTest(brandId: string, landing: string): Promise<{ url
   const [x] = await q(pool, "select * from connections where brand_id = $1", [brandId]);
   if (!x) throw notFound("Choose how your store connects first.");
   const a = adapter(x.method);
+  if (!a.steps.length) throw bad("no_test", "This store never reports orders to us, so there’s nothing to test. Open a link and check that your ID is in it.");
   const [k] = await q(pool, `insert into clicks (offer_id, brand_id, user_bps, sharer_bps, platform_bps, order_cap_paise, hold_days, is_test, code) values (null,$1,0,0,0,1,0,true,$2) returning id, code`, [brandId, x.method === "manual" ? shortCode() : null]);
   await pool.query("update connections set test_click = $2, checks = case when status = 'setup' then '{}'::jsonb else checks end where brand_id = $1", [brandId, k.id]);
   const url = a.link(landing, k, x.settings);
@@ -98,7 +101,7 @@ export async function ingest(brandId: string, source: Method, e: StoreEvent): Pr
     const test = await handleTest(brandId, e);
     if (test) { await log("test", test); if (e.type === "order") await retestClears(brandId); return { id: "test", status: "test" }; }
     if (e.type === "order") {
-      if (!e.click) { await log("ignored", "This order didn’t come from Pehla."); return { id: "", status: "ignored" }; }
+      if (!e.click) { await log("ignored", "This order didn’t come from Cashvapas."); return { id: "", status: "ignored" }; }
       if (!Number.isSafeInteger(e.amountPaise) || e.amountPaise <= 0) throw bad("amount", "The order has no amount.");
       if (e.amountPaise > MAX_ORDER) throw bad("amount", "Orders over ₹10 crore can’t be recorded.");
       const r = await recordOrder(brandId, { clickId: e.click, orderId: e.orderId, amountPaise: e.amountPaise }, { source, at: e.at });

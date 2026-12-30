@@ -1,5 +1,5 @@
 {
-  "name": "pehla",
+  "name": "cashvapas",
   "private": true,
   "packageManager": "pnpm@10.28.0",
   "engines": {
@@ -7,13 +7,13 @@
   },
   "scripts": {
     "local": "node scripts/local.mjs",
-    "dev": "pnpm --parallel --filter @pehla/api --filter @pehla/web --filter @pehla/admin dev",
-    "mobile": "pnpm --filter @pehla/mobile start",
-    "migrate": "pnpm --filter @pehla/api migrate",
-    "seed": "pnpm --filter @pehla/api seed",
-    "test": "pnpm --filter @pehla/api test",
+    "dev": "pnpm --parallel --filter @cashvapas/api --filter @cashvapas/web --filter @cashvapas/admin dev",
+    "mobile": "pnpm --filter @cashvapas/mobile start",
+    "migrate": "pnpm --filter @cashvapas/api migrate",
+    "seed": "pnpm --filter @cashvapas/api seed",
+    "test": "pnpm --filter @cashvapas/api test",
     "typecheck": "pnpm -r typecheck",
-    "build": "pnpm --filter @pehla/api --filter @pehla/web --filter @pehla/admin build"
+    "build": "pnpm --filter @cashvapas/api --filter @cashvapas/web --filter @cashvapas/admin build"
   },
   "devDependencies": {
     "embedded-postgres": "17.12.0-beta.19"

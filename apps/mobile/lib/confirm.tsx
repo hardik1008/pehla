@@ -1,4 +1,4 @@
-import type { CodeSent } from "@pehla/shared";
+import type { CodeSent } from "@cashvapas/shared";
 import { createContext, useCallback, useContext, useRef, useState } from "react";
 import { KeyboardAvoidingView, Modal, Platform, View } from "react-native";
 import { api } from "./api";

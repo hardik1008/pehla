@@ -1,18 +1,18 @@
 {
   "expo": {
-    "name": "Pehla",
-    "slug": "pehla",
-    "scheme": "pehla",
+    "name": "Cashvapas",
+    "slug": "cashvapas",
+    "scheme": "cashvapas",
     "version": "0.1.0",
     "orientation": "portrait",
     "userInterfaceStyle": "light",
     "icon": "./assets/icon.png",
     "ios": {
-      "bundleIdentifier": "com.example.pehla",
+      "bundleIdentifier": "com.example.cashvapas",
       "supportsTablet": true
     },
     "android": {
-      "package": "com.example.pehla",
+      "package": "com.example.cashvapas",
       "adaptiveIcon": {
         "foregroundImage": "./assets/icon.png",
         "backgroundColor": "#d92f1c"

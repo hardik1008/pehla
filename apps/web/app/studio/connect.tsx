@@ -1,10 +1,10 @@
 "use client";
-import type { Connection, ConnectMethod } from "@pehla/shared";
+import type { Connection, ConnectMethod } from "@cashvapas/shared";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Checks, Log, NAMES } from "@pehla/web-ui/connection";
-import { Copy } from "@pehla/web-ui/form";
-import { useConfirm } from "@pehla/web-ui/confirm";
-import { api } from "@pehla/web-ui/api";
+import { Checks, Log, NAMES } from "@cashvapas/web-ui/connection";
+import { Copy } from "@cashvapas/web-ui/form";
+import { useConfirm } from "@cashvapas/web-ui/confirm";
+import { api } from "@cashvapas/web-ui/api";
 const WAYS: [ConnectMethod, string, string][] = [
   ["shopify", "Shopify", "Orders and refunds report themselves"], ["woocommerce", "WooCommerce", "For WordPress stores"],
   ["api", "My own website", "A developer adds one signed call"], ["manual", "Instagram or WhatsApp", "You enter each order with the buyer’s code"]];
@@ -29,16 +29,16 @@ export function ConnectStore({ brandId, changed }: { brandId: string; changed: (
   const testing = <>{test ? <>{test.code ? <p>Your test code is <b>{test.code}</b>. Enter it under Orders with any amount.</p> : <><p>Open this link and order something small. Test orders never cost you cashback.</p><Copy label="Test link" value={test.url} /><a className="btn" href={test.url} target="_blank" rel="noopener">Open test link</a></>}</> : null}
     <button className={`btn ${test ? "ghost" : ""}`} disabled={busy} onClick={() => run(async () => setTest(await api.testConnection()))}>{busy ? "Checking your page…" : test || c.testStarted ? "Start a new test" : "Start the test"}</button></>;
   return <div className="wizard"><div className="flow">
-      {c.status === "live" ? <><h2>{{ api: "Your website is connected", manual: "You sell in chats", shopify: "Shopify is connected", woocommerce: "WooCommerce is connected", network: "Your network is connected" }[c.method]}</h2><p className="good">Everything works. We keep checking your store and tell you if something breaks.</p></> : c.status === "failing" ? <><h2>Your store needs attention</h2><p className="error">{c.problem}</p><p>Shoppers can’t see your offers until this is fixed. {c.problem?.startsWith("Shoppers are visiting") ? "A passing test brings you back." : "We look again every ten minutes and bring you back by ourselves."}</p></> : <><h2>Prove it works</h2><p>Your offers go live after each step passes.</p></>}
+      {c.status === "live" ? <><h2>{{ api: "Your website is connected", manual: "You sell in chats", shopify: "Shopify is connected", woocommerce: "WooCommerce is connected", network: "Your network is connected", tag: "Your store is connected" }[c.method]}</h2><p className="good">Everything works. We keep checking your store and tell you if something breaks.</p></> : c.status === "failing" ? <><h2>Your store needs attention</h2><p className="error">{c.problem}</p><p>Shoppers can’t see your offers until this is fixed. {c.problem?.startsWith("Shoppers are visiting") ? "A passing test brings you back." : "We look again every ten minutes and bring you back by ourselves."}</p></> : <><h2>Prove it works</h2><p>Your offers go live after each step passes.</p></>}
       {secret && <div className="note"><b>Your secret, shown once</b><Copy label="Secret" value={secret} /></div>}
       {c.status !== "live" && c.method === "woocommerce" && <ol className="do"><li>In WordPress, open WooCommerce, then Settings, Advanced, Webhooks, and add one.</li><li>Set the status to Active and the topic to <b>Order updated</b>.</li><li>Paste this delivery URL, and the secret above.<Copy label="Delivery URL" value={hook} /></li></ol>}
-      {c.status !== "live" && c.method === "api" && <><p>A visitor from Pehla arrives with <code>pehla_click</code> in the address. Save it with their order, then call us from your server when they pay. <a href="/connect-guide" target="_blank">Read the full guide</a></p><pre tabIndex={0}>{`const body = JSON.stringify({ clickId, orderId, amountPaise });
+      {c.status !== "live" && c.method === "api" && <><p>A visitor from Cashvapas arrives with <code>cashvapas_click</code> in the address. Save it with their order, then call us from your server when they pay. <a href="/connect-guide" target="_blank">Read the full guide</a></p><pre tabIndex={0}>{`const body = JSON.stringify({ clickId, orderId, amountPaise });
 const ts = Math.floor(Date.now() / 1000).toString();
 await fetch("${origin}/api/v1/orders", { method: "POST", body, headers: {
   "content-type": "application/json",
-  "x-pehla-brand": "${brandId}",
-  "x-pehla-timestamp": ts,
-  "x-pehla-signature": createHmac("sha256", process.env.PEHLA_SECRET)
+  "x-cashvapas-brand": "${brandId}",
+  "x-cashvapas-timestamp": ts,
+  "x-cashvapas-signature": createHmac("sha256", process.env.CASHVAPAS_SECRET)
     .update(ts + "." + body).digest("hex"),
 }});`}</pre></>}
       {problem}{c.status === "live" ? <details><summary>Test it again</summary><div className="flow" style={{ marginTop: 14 }}>{testing}</div></details> : testing}

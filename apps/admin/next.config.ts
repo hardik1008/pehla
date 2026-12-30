@@ -3,7 +3,7 @@ import type { NextConfig } from "next";
 const dev = process.env.NODE_ENV !== "production";
 const csp = `default-src 'self'; script-src 'self' 'unsafe-inline'${dev ? " 'unsafe-eval'" : ""}; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'${dev ? " ws:" : ""}; frame-ancestors 'none'; base-uri 'self'; form-action 'self'`;
 const config: NextConfig = {
-  transpilePackages: ["@pehla/shared", "@pehla/web-ui"],
+  transpilePackages: ["@cashvapas/shared", "@cashvapas/web-ui"],
   poweredByHeader: false,
   devIndicators: false,
   output: "standalone",

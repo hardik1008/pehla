@@ -23,7 +23,7 @@ try {
   else { await p.getByLabel("10-digit mobile number").fill(`9${String(Date.now()).slice(-9)}`); await shot("m3-sign-in"); await p.getByText("Send code on WhatsApp").click(); }
   await p.getByLabel("Code").fill((await p.getByText("Development only").textContent()).match(/\d{6}/)[0]); await p.getByRole("button", { name: "Sign in", exact: true }).last().click();
   const shop = p.getByRole("button", { name: /^Shop and get/ }); await shop.waitFor();
-  if (!email) { await p.getByRole("button", { name: "Save Humm Audio" }).last().click(); const [store] = await Promise.all([p.waitForEvent("popup"), shop.click()]); if (!store.url().includes("pehla_click=") && !(await store.waitForURL(/pehla_click=/).then(() => true))) throw new Error("no tracking code"); await store.close(); }
+  if (!email) { await p.getByRole("button", { name: "Save Humm Audio" }).last().click(); const [store] = await Promise.all([p.waitForEvent("popup"), shop.click()]); if (!store.url().includes("cashvapas_click=") && !(await store.waitForURL(/cashvapas_click=/).then(() => true))) throw new Error("no tracking code"); await store.close(); }
   await p.goBack(); await tab("Wallet"); await see("Ready to withdraw"); await see("Is an order missing?");
   if (email) { await shot("m4-wallet"); await p.getByRole("button", { name: /You spent/ }).first().click(); await see("You visited the store"); await shot("m5-order"); }
   else {

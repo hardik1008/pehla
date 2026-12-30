@@ -1,10 +1,10 @@
 "use client";
-import type { Notifications } from "@pehla/shared";
+import type { Notifications } from "@cashvapas/shared";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { PushCard } from "@/components/push";
-import { useRequireUser } from "@pehla/web-ui/user";
-import { api } from "@pehla/web-ui/api";
+import { useRequireUser } from "@cashvapas/web-ui/user";
+import { api } from "@cashvapas/web-ui/api";
 export default function Updates() {
   const user = useRequireUser(), [n, setN] = useState<Notifications>(), [error, setError] = useState("");
   useEffect(() => {

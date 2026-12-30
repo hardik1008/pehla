@@ -1,14 +1,14 @@
 import type { FastifyInstance } from "fastify";
-import type { Backed, Business } from "@pehla/shared";
+import type { Backed, Business } from "@cashvapas/shared";
 import { z } from "zod";
-import { clearSession, requireAdmin, requireConfirmed, requireUser } from "../auth";
+import { clearSession, fromApp, requireAdmin, requireConfirmed, requireUser } from "../auth";
 import { brandCard } from "../cards";
 import { pool, q, tx } from "../db";
 import { conflict, notFound } from "../errors";
 import { balance } from "../ledger";
 import { escalateMissing, reportMissing } from "../missing";
 const Slug = z.object({ slug: z.string().max(80) }), Id = z.object({ id: z.uuid() });
-const CARD = "b.id, b.slug, b.name, b.tagline, b.category, b.palette, b.photos, b.customers, b.rating_sum, b.rating_count, b.kind";
+const CARD = "b.id, b.slug, b.name, b.tagline, b.category, b.palette, b.photos, b.customers, b.rating_sum, b.rating_count, b.kind, b.reward";
 const brandId = async (slug: string) => { const [b] = await q(pool, "select id from brands where slug = $1 and status = 'approved'", [slug]); if (!b) throw notFound(); return b.id as string; };
 
 export async function communityRoutes(app: FastifyInstance) {
@@ -17,7 +17,7 @@ export async function communityRoutes(app: FastifyInstance) {
     const [backed, saved] = await Promise.all([
       q(pool, `select ${CARD}, c.number, c.created_at since, (select count(*) from conversions v where v.brand_id = b.id and v.user_id = $1 and v.status <> 'reversed') orders, r.rating, r.body
         from customers c join brands b on b.id = c.brand_id left join reviews r on r.brand_id = b.id and r.user_id = $1 where c.user_id = $1 and b.status = 'approved' order by c.created_at desc limit 200`, [u.id]),
-      q(pool, `select ${CARD}, (select max(o.public_bps) from offers o where o.brand_id = b.id and o.status = 'live') bps from saves s join brands b on b.id = s.brand_id where s.user_id = $1 and b.status = 'approved' order by s.created_at desc limit 200`, [u.id])]);
+      q(pool, `select ${CARD}, (select max(o.public_bps) from offers o where o.brand_id = b.id and o.status = 'live') bps from saves s join brands b on b.id = s.brand_id where s.user_id = $1 and b.status = 'approved' and (b.in_app or not $2::boolean) order by s.created_at desc limit 200`, [u.id, fromApp(req)])]);
     // An order that was sent back doesn't make someone a customer.
     return { backed: backed.filter((r) => r.orders > 0).map((r) => ({ brand: brandCard(r), number: r.number, since: r.since, orders: r.orders, review: r.rating ? { rating: r.rating, body: r.body } : null })), saved: saved.map((r) => ({ brand: brandCard(r), publicBps: r.bps })) };
   });
@@ -59,34 +59,38 @@ export async function communityRoutes(app: FastifyInstance) {
   // ---------- Leaving ----------
   app.get("/v1/account/leaving", async (req) => {
     const u = await requireUser(req);
-    return { availablePaise: await balance(pool, "user_available", u.id), pendingPaise: await balance(pool, "user_pending", u.id) };
+    const [availablePaise, pendingPaise, ready, waiting] = await Promise.all((["user_available", "user_pending", "points_available", "points_pending"] as const).map((k) => balance(pool, k, u.id))) as [number, number, number, number];
+    return { availablePaise, pendingPaise, pointsPaise: ready + waiting };
   });
   /** Everything we hold about someone, in one file they can keep. */
   app.get("/v1/account/export", async (req) => {
     const { user: u } = await requireConfirmed(req), list = (sql: string) => q(pool, sql, [u.id]);
-    const [[account], visits, orders, withdrawals, reviews, saved, missing, devices] = await Promise.all([
+    const [[account], visits, orders, withdrawals, gifts, reviews, saved, missing, devices] = await Promise.all([
       list("select u.email, u.phone, u.name, u.is_member campus_member, c.name campus, u.whatsapp_at whatsapp_updates_since, u.created_at joined from users u left join campuses c on c.id = u.campus_id where u.id = $1"),
       list("select b.name store, k.created_at at from clicks k join brands b on b.id = k.brand_id where k.user_id = $1 order by k.created_at desc limit 20000"),
-      list("select b.name store, v.external_id order_number, v.amount_paise / 100.0 rupees, v.cashback_paise / 100.0 cashback, v.status, v.created_at at from conversions v join brands b on b.id = v.brand_id where v.user_id = $1 order by v.created_at desc"),
+      list("select b.name store, v.external_id order_number, v.amount_paise / 100.0 rupees, v.cashback_paise / 100.0 cashback, v.reward paid_in, v.status, v.created_at at from conversions v join brands b on b.id = v.brand_id where v.user_id = $1 order by v.created_at desc"),
       list("select amount_paise / 100.0 rupees, upi, status, created_at at from payouts where user_id = $1 order by created_at desc"),
+      list("select shop, amount_paise / 100.0 rupees, status, created_at at from gift_cards where user_id = $1 order by created_at desc"),
       list("select b.name store, r.rating, r.body, r.created_at at from reviews r join brands b on b.id = r.brand_id where r.user_id = $1"),
       list("select b.name store from saves s join brands b on b.id = s.brand_id where s.user_id = $1"),
       list("select b.name store, m.order_ref order_number, m.amount_paise / 100.0 rupees, m.payment_ref payment_reference, m.note, m.status, m.created_at at from missing_orders m join brands b on b.id = m.brand_id where m.user_id = $1"),
       list("select label device, created_at signed_in, seen_at last_seen from sessions where user_id = $1")]);
-    return { account, visits, orders, withdrawals, reviews, saved, missing_orders: missing, devices };
+    return { account, visits, orders, withdrawals, gift_cards: gifts, reviews, saved, missing_orders: missing, devices };
   });
   app.post("/v1/account/delete", async (req, reply) => {
     const { user: u } = await requireConfirmed(req), { lose } = z.object({ lose: z.number().int().min(0) }).parse(req.body);
     await tx(async (c) => {
       await c.query("update missing_orders set status = 'closed', reason = 'Account deleted' where user_id = $1 and status in ('open','escalated')", [u.id]);
       await c.query("update missing_orders set payment_ref = null, note = null where user_id = $1", [u.id]);
-      const accounts = await q(c, "select balance_paise b from accounts where owner_id = $1 and kind in ('user_pending','user_available') order by kind for update", [u.id]);
-      if ((await q(c, "select 1 from brands where owner_id = $1", [u.id])).length) throw conflict("has_startup", "You have a startup on Pehla. Contact us and we’ll close both together.");
+      const accounts = await q(c, "select balance_paise b from accounts where owner_id = $1 and kind in ('user_pending','user_available','points_pending','points_available') order by kind for update", [u.id]);
+      if ((await q(c, "select 1 from brands where owner_id = $1", [u.id])).length) throw conflict("has_startup", "You have a startup on Cashvapas. Contact us and we’ll close both together.");
       if ((await q(c, "select 1 from payouts where user_id = $1 and status = 'requested'", [u.id])).length) throw conflict("payout_waiting", "A withdrawal is still on its way. Delete your account once it arrives.");
+      if ((await q(c, "select 1 from gift_cards where user_id = $1 and status = 'requested'", [u.id])).length) throw conflict("gift_waiting", "A gift card is still on its way. Delete your account once it arrives.");
       // They agreed to give up an exact amount. If it changed since, show them the new one.
       const now = accounts.reduce((n, a) => n + a.b, 0);
       if (now !== lose) throw conflict("balance_changed", "Your balance just changed. Check it and confirm again.");
       for (const t of ["sessions", "passkeys", "devices", "notifications", "saves", "push_muted", "drop_reminders", "auth_challenges"]) await c.query(`delete from ${t} where user_id = $1`, [u.id]);
+      await c.query("update gift_cards set code_enc = null where user_id = $1", [u.id]);
       await c.query("update reviews set body = '' where user_id = $1", [u.id]);
       await c.query("update users set email = null, phone = null, whatsapp_at = null, name = 'Deleted', is_member = false, campus_id = null, role = 'user', ref_code = 'x' || id, deleted_at = now() where id = $1", [u.id]);
     });

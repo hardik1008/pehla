@@ -12,7 +12,7 @@ export async function brandApiRoutes(app: FastifyInstance) {
   app.addContentTypeParser("application/json", { parseAs: "string" }, (_r, body, done) => done(null, body));
   const denied = () => new HttpError(401, "bad_signature", "Check your brand id, secret and timestamp.");
   async function verify(req: FastifyRequest) {
-    const id = req.headers["x-pehla-brand"], ts = req.headers["x-pehla-timestamp"], sig = req.headers["x-pehla-signature"];
+    const id = req.headers["x-cashvapas-brand"], ts = req.headers["x-cashvapas-timestamp"], sig = req.headers["x-cashvapas-signature"];
     if (typeof id !== "string" || typeof ts !== "string" || typeof sig !== "string" || !z.uuid().safeParse(id).success) throw denied();
     if (!(Math.abs(Date.now() / 1000 - Number(ts)) <= 300)) throw denied();
     const [b] = await q(pool, "select id, secret_enc from brands where id = $1", [id]);

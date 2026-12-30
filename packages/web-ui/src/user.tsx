@@ -1,5 +1,5 @@
 "use client";
-import type { User } from "@pehla/shared";
+import type { User } from "@cashvapas/shared";
 import { usePathname, useRouter } from "next/navigation";
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { api } from "./api";

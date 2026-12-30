@@ -1,10 +1,10 @@
 "use client";
-import { PUSH_TOPICS, type PushSettings } from "@pehla/shared";
+import { PUSH_TOPICS, type PushSettings } from "@cashvapas/shared";
 import { useEffect, useState } from "react";
-import { api } from "@pehla/web-ui/api";
+import { api } from "@cashvapas/web-ui/api";
 import { disablePush, enablePush, pushState, type PushState } from "@/lib/push";
-import { Switch } from "@pehla/web-ui/form";
-import { useUser } from "@pehla/web-ui/user";
+import { Switch } from "@cashvapas/web-ui/form";
+import { useUser } from "@cashvapas/web-ui/user";
 /** `compact` is the one-button version shown right after someone asks for a drop reminder. */
 export function PushCard({ compact }: { compact?: boolean }) {
   const { user } = useUser(), [state, setState] = useState<PushState>("loading"), [s, setS] = useState<PushSettings>(), [msg, setMsg] = useState(""), [busy, setBusy] = useState(false);
@@ -16,7 +16,7 @@ export function PushCard({ compact }: { compact?: boolean }) {
   return <aside className="pushcard"><h2>{state === "on" ? "Notifications are on" : "Hear it first"}</h2>
     {state === "off" && <><p>Get a notification when cashback unlocks, a withdrawal is paid or a drop is about to start.</p><button className="btn" disabled={busy} onClick={turnOn}>{busy ? "Turning on…" : "Turn on notifications"}</button></>}
     {state === "blocked" && <p>Notifications are blocked for this site. Allow them in your browser’s site settings, then reload this page.</p>}
-    {state === "needs_install" && <p>On iPhone, tap Share, then “Add to Home Screen”. Open Pehla from there to turn notifications on.</p>}
+    {state === "needs_install" && <p>On iPhone, tap Share, then “Add to Home Screen”. Open Cashvapas from there to turn notifications on.</p>}
     {state === "unsupported" && <p>This browser can’t show notifications. We’ll still email you the important ones.</p>}
     {state === "on" && <><p>Everything except drops and failed withdrawals waits until 8am if it happens at night.</p>
       {PUSH_TOPICS.map((t) => { const on = !s.muted.includes(t.id); return <Switch key={t.id} name={t.name} about={t.about} on={on} onChange={() => { const was = s; setS({ ...s, muted: on ? [...s.muted, t.id] : s.muted.filter((m) => m !== t.id) }); run(() => api.setPushTopic(t.id, !on).catch((e) => { setS(was); throw e; })); }} />; })}

@@ -1,6 +1,6 @@
 "use client";
-import { inr, pct } from "@pehla/shared";
-import { api } from "@pehla/web-ui/api";
+import { inr, pct } from "@cashvapas/shared";
+import { api } from "@cashvapas/web-ui/api";
 import Link from "next/link";
 import { useAsk } from "@/components/ask";
 import { day, when } from "@/components/bits";

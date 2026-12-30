@@ -1,4 +1,4 @@
-import { inr, pct } from "@pehla/shared";
+import { inr, pct } from "@cashvapas/shared";
 import { config } from "./config";
 import type { EventType } from "./events";
 
@@ -8,13 +8,13 @@ export const whatsappReady = !!config.WHATSAPP_TOKEN;
 const time = (iso: string) => new Date(iso).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "numeric", minute: "2-digit" });
 
 type Template = { name: string; category: "UTILITY" | "MARKETING"; text: string; path?: string; button?: string; example: string[]; params: (d: any) => string[]; /** Buttons that answer us, and what each one sends back. */ replies?: { text: string; payload: (d: any) => string }[] };
-/** WhatsApp only delivers wording that Meta approved in advance. `pnpm --filter @pehla/api whatsapp-templates` submits these. */
+/** WhatsApp only delivers wording that Meta approved in advance. `pnpm --filter @cashvapas/api whatsapp-templates` submits these. */
 export const TEMPLATES: Partial<Record<EventType, Template>> = {
   "cashback.unlocked": { name: "cashback_unlocked", category: "UTILITY", text: "Your cashback of {{1}} from your {{2}} order is unlocked and ready to withdraw.", path: "/wallet", button: "Open wallet", example: ["₹216", "Tapri Labs"], params: (d) => [inr(d.paise), d.brand] },
-  "payout.paid": { name: "payout_paid", category: "UTILITY", text: "We sent {{1}} to {{2}} for your Pehla withdrawal.", path: "/wallet", button: "Open wallet", example: ["₹500", "name@bank"], params: (d) => [inr(d.paise), d.upi] },
-  "payout.failed": { name: "payout_failed", category: "UTILITY", text: "Your withdrawal of {{1}} to {{2}} didn't go through. The money is back in your Pehla wallet.", path: "/wallet", button: "Try again", example: ["₹500", "name@bank"], params: (d) => [inr(d.paise), d.upi] },
-  "brand.first_order": { name: "first_order", category: "UTILITY", text: "Your startup {{1}} got its first order from Pehla, worth {{2}}. Open the studio to see it.", path: "/studio", button: "Open studio", example: ["Tapri Labs", "₹540"], params: (d) => [d.brand, inr(d.paise)] },
-  "brand.low_funds": { name: "low_funds", category: "UTILITY", text: "Funds for {{1}} are down to {{2}} on Pehla. Your offers hide when they run out.", path: "/studio", button: "Open studio", example: ["Tapri Labs", "₹420"], params: (d) => [d.brand, inr(d.paise)] },
+  "payout.paid": { name: "payout_paid", category: "UTILITY", text: "We sent {{1}} to {{2}} for your Cashvapas withdrawal.", path: "/wallet", button: "Open wallet", example: ["₹500", "name@bank"], params: (d) => [inr(d.paise), d.upi] },
+  "payout.failed": { name: "payout_failed", category: "UTILITY", text: "Your withdrawal of {{1}} to {{2}} didn't go through. The money is back in your Cashvapas wallet.", path: "/wallet", button: "Try again", example: ["₹500", "name@bank"], params: (d) => [inr(d.paise), d.upi] },
+  "brand.first_order": { name: "first_order", category: "UTILITY", text: "Your startup {{1}} got its first order from Cashvapas, worth {{2}}. Open the studio to see it.", path: "/studio", button: "Open studio", example: ["Tapri Labs", "₹540"], params: (d) => [d.brand, inr(d.paise)] },
+  "brand.low_funds": { name: "low_funds", category: "UTILITY", text: "Funds for {{1}} are down to {{2}} on Cashvapas. Your offers hide when they run out.", path: "/studio", button: "Open studio", example: ["Tapri Labs", "₹420"], params: (d) => [d.brand, inr(d.paise)] },
   "order.claimed": { name: "order_claimed", category: "UTILITY", text: "A customer with code {{1}} says they paid {{2}} to {{3}}. Did you get this order? If you don't answer within 72 hours, we approve it.", example: ["K7M2QX", "₹540", "Tapri Labs"], params: (d) => [d.code, inr(d.paise), d.brand],
     replies: [{ text: "Yes, I got it", payload: (d) => `order:yes:${d.id}` }, { text: "No", payload: (d) => `order:no:${d.id}` }] },
   "drop.soon": { name: "drop_soon", category: "MARKETING", text: "The drop you asked about starts soon: {{1}} back at {{2}} from {{3}}, for the first {{4}} buyers. Reply STOP to stop these messages.", path: "/", button: "See the drop", example: ["45%", "Tapri Labs", "7:00 pm", "50"], params: (d) => [pct(d.bps), d.brand, time(d.startsAt), String(d.slots)] },

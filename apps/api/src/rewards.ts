@@ -1,8 +1,9 @@
-import { inr, splitOrder } from "@pehla/shared";
+import { GIFT_CARDS, GIFT_STEP, inr, points, splitOrder, type Reward } from "@cashvapas/shared";
 import { config } from "./config";
 import type { PoolClient } from "pg";
 import { q, tx, pool, type Db } from "./db";
-import { adapter } from "./connect/adapters";
+import { adapter, withoutTags } from "./connect/adapters";
+import { seal, unseal } from "./crypto";
 import { heardFrom, shortCode } from "./connect/engine";
 import { bad, conflict, HttpError, notFound } from "./errors";
 import { useClaim } from "./drops";
@@ -32,22 +33,30 @@ export async function visit(db: Db, offer: { brand_id: string; landing_url: stri
   return { url: adapter(x.method).link(landing.toString(), { id: clickId, code }, x.settings), code };
 }
 type Who = { id: string; isMember: boolean } | null;
+/** Points and money never share an account. */
+const waitingIn = (r: Reward) => r === "points" ? "points_pending" as const : "user_pending" as const;
+const readyIn = (r: Reward) => r === "points" ? "points_available" as const : "user_available" as const;
 
-export async function createClick(offerId: string, user: Who, ref?: string): Promise<Visit> {
+/** `landing` is a product page at the same store, for a deal. */
+export async function createClick(offerId: string, user: Who, ref?: string, how: { landing?: string; app?: boolean } = {}): Promise<Visit> {
   const [o] = await q(pool, `
-    select o.*, b.owner_id from offers o join brands b on b.id = o.brand_id
+    select o.*, b.owner_id, b.reward, b.in_app, b.name from offers o join brands b on b.id = o.brand_id
     left join accounts a on a.kind = 'brand_funds' and a.owner_id = b.id
     where o.id = $1 and ${OFFER_IS_OPEN}`, [offerId]);
   if (!o) throw notFound("This offer has ended.");
+  if (how.app && !o.in_app) throw conflict("web_only", `${o.name} doesn’t allow its links in apps. Open it from our website.`);
+  // A store that gives nothing back has nothing to match to a person, so we don’t keep who visited.
+  if (o.reward === "none") user = null;
   const sharer = await resolveSharer(ref);
   // Founders can't earn on their own brand, and nobody earns by sharing with themselves.
   const sharerId = sharer && sharer !== user?.id && sharer !== o.owner_id ? sharer : null;
   const userBps = !user || user.id === o.owner_id ? 0 : user.isMember ? o.member_bps : o.public_bps;
   const [click] = await q(pool, `
-    insert into clicks (offer_id, brand_id, user_id, sharer_id, user_bps, sharer_bps, platform_bps, order_cap_paise, hold_days)
-    values ($1,$2,$3,$4,$5,$6,$7,$8,$9) returning id`,
-    [o.id, o.brand_id, user?.id ?? null, sharerId, userBps, sharerId ? o.sharer_bps : 0, o.platform_bps, o.order_cap_paise, o.hold_days]);
-  return visit(pool, o, click.id);
+    insert into clicks (offer_id, brand_id, user_id, sharer_id, user_bps, sharer_bps, platform_bps, order_cap_paise, hold_days, reward)
+    values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) returning id`,
+    [o.id, o.brand_id, user?.id ?? null, sharerId, userBps, sharerId ? o.sharer_bps : 0, o.platform_bps, o.order_cap_paise, o.hold_days, o.reward]);
+  // A pasted link can carry someone else’s partner ID. The sale has to count for this visit.
+  return visit(pool, how.landing ? { brand_id: o.brand_id, landing_url: withoutTags(how.landing), coupon: null } : o, click.id);
 }
 
 /** A brand reports an order. Safe to retry: the same order id always returns the same conversion. */
@@ -87,11 +96,11 @@ export async function recordOrder(brandId: string, input: { clickId: string; ord
       if (old) return old;
       if (await useClaim(c, k.claim_id)) claimId = k.claim_id; else userBps = k.base_user_bps;
     }
-    const s = splitOrder(input.amountPaise, { userBps, sharerBps: k.sharer_bps, platformBps: k.platform_bps, orderCapPaise: k.order_cap_paise });
+    const s = splitOrder(input.amountPaise, { reward: k.reward, userBps, sharerBps: k.sharer_bps, platformBps: k.platform_bps, orderCapPaise: k.order_cap_paise });
     const [v] = k.fresh ? await q(c, `
-      insert into conversions (click_id, brand_id, offer_id, external_id, user_id, sharer_id, amount_paise, cashback_paise, sharer_paise, platform_paise, confirm_at, claim_id, user_bps, source)
-      values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10, now() + make_interval(days => $11), $12, $13, $14) on conflict (brand_id, external_id) do nothing returning id, status, confirm_at`,
-      [k.id, brandId, k.offer_id, input.orderId, k.user_id, k.sharer_id, input.amountPaise, s.cashback, s.sharer, s.platform, k.hold_days, claimId, userBps, how.source ?? "api"]) : [];
+      insert into conversions (click_id, brand_id, offer_id, external_id, user_id, sharer_id, amount_paise, cashback_paise, sharer_paise, platform_paise, confirm_at, claim_id, user_bps, source, reward)
+      values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10, now() + make_interval(days => $11), $12, $13, $14, $15) on conflict (brand_id, external_id) do nothing returning id, status, confirm_at`,
+      [k.id, brandId, k.offer_id, input.orderId, k.user_id, k.sharer_id, input.amountPaise, s.cashback, s.sharer, s.platform, k.hold_days, claimId, userBps, how.source ?? "api", k.reward]) : [];
     if (!v) {
       const old = await existing();
       if (!old) throw bad("click_expired", `Clicks count for ${config.attributionDays} days. This one is older.`);
@@ -99,14 +108,14 @@ export async function recordOrder(brandId: string, input: { clickId: string; ord
     }
     await post(c, `order:${v.id}`, [
       { kind: "brand_funds", owner: brandId, amount: -s.cost },
-      { kind: "user_pending", owner: k.user_id, amount: s.cashback },
+      { kind: waitingIn(k.reward), owner: k.user_id, amount: s.cashback },
       { kind: "user_pending", owner: k.sharer_id, amount: s.sharer },
       { kind: "platform_pending", amount: s.platform },
     ]);
     await c.query("update offers set spent_paise = spent_paise + $2 where id = $1", [k.offer_id, s.cost]);
     const [b] = await q(c, "select name, owner_id, (select count(*) from (select 1 from conversions where brand_id = $1 limit 2) x) n from brands where id = $1", [brandId]);
     const unlocks = v.confirm_at.toISOString(), left = await balance(c, "brand_funds", brandId);
-    if (s.cashback) await emit(c, "cashback.tracked", `${v.id}:buyer`, k.user_id, { brand: b.name, paise: s.cashback, sharer: false, unlocks });
+    if (s.cashback) await emit(c, "cashback.tracked", `${v.id}:buyer`, k.user_id, { brand: b.name, paise: s.cashback, sharer: false, unlocks, points: k.reward === "points" });
     if (s.sharer) await emit(c, "cashback.tracked", `${v.id}:sharer`, k.sharer_id, { brand: b.name, paise: s.sharer, sharer: true, unlocks });
     if (b.n === 1) await emit(c, "brand.first_order", brandId, b.owner_id, { brand: b.name, paise: input.amountPaise });
     if (left < LOW_FUNDS && left + s.cost >= LOW_FUNDS) await emit(c, "brand.low_funds", v.id, b.owner_id, { brand: b.name, paise: Math.max(0, left) });
@@ -158,16 +167,16 @@ export async function refundOrder(brandId: string, r: { orderId: string; refundI
     const refunded = Math.min(v.amount_paise, r.soFar ? Math.max(v.refunded_paise, r.amountPaise) : v.refunded_paise + r.amountPaise);
     if (refunded === v.refunded_paise) return { id: v.id, status: v.status };
     if (refunded === v.amount_paise) return reverseOrder(brandId, r.orderId, { c }); // nothing kept: the same as cancelling
-    const s = splitOrder(v.amount_paise - refunded, { userBps: v.user_bps, sharerBps: v.sharer_bps, platformBps: v.platform_bps, orderCapPaise: v.order_cap_paise });
+    const s = splitOrder(v.amount_paise - refunded, { reward: v.reward, userBps: v.user_bps, sharerBps: v.sharer_bps, platformBps: v.platform_bps, orderCapPaise: v.order_cap_paise });
     const back = { user: v.cashback_paise - s.cashback, sharer: v.sharer_paise - s.sharer, platform: v.platform_paise - s.platform }, cost = back.user + back.sharer + back.platform;
     // The same refund, sent for another order at the same moment, may have got here first.
     if (!(await c.query("insert into refunds (brand_id, refund_id, conversion_id, amount_paise) values ($1,$2,$3,$4) on conflict do nothing", [brandId, r.refundId, v.id, r.amountPaise])).rowCount) return { id: v.id, status: v.status };
     await c.query("update conversions set refunded_paise = $2, cashback_paise = $3, sharer_paise = $4, platform_paise = $5 where id = $1", [v.id, refunded, s.cashback, s.sharer, s.platform]);
     await post(c, `refund:${brandId}:${r.refundId}`, [
-      { kind: "user_pending", owner: v.user_id, amount: -back.user }, { kind: "user_pending", owner: v.sharer_id, amount: -back.sharer },
+      { kind: waitingIn(v.reward), owner: v.user_id, amount: -back.user }, { kind: "user_pending", owner: v.sharer_id, amount: -back.sharer },
       { kind: "platform_pending", amount: -back.platform }, { kind: "brand_funds", owner: brandId, amount: cost }]);
     await c.query("update offers set spent_paise = spent_paise - $2 where id = $1", [v.offer_id, cost]);
-    if (back.user) await emit(c, "cashback.reduced", `${r.refundId}:${v.id}`, v.user_id, { brand: v.name, paise: s.cashback });
+    if (back.user) await emit(c, "cashback.reduced", `${r.refundId}:${v.id}`, v.user_id, { brand: v.name, paise: s.cashback, points: v.reward === "points" });
     return { id: v.id, status: v.status };
   };
   return how.c ? run(how.c) : tx(run);
@@ -184,13 +193,13 @@ export async function reverseOrder(brandId: string, orderId: string, how: Return
     const cost = v.cashback_paise + v.sharer_paise + v.platform_paise;
     await c.query("update conversions set status = 'reversed' where id = $1", [v.id]);
     await post(c, `reverse:${v.id}`, [
-      { kind: "user_pending", owner: v.user_id, amount: -v.cashback_paise },
+      { kind: waitingIn(v.reward), owner: v.user_id, amount: -v.cashback_paise },
       { kind: "user_pending", owner: v.sharer_id, amount: -v.sharer_paise },
       { kind: "platform_pending", amount: -v.platform_paise },
       { kind: "brand_funds", owner: brandId, amount: cost },
     ]);
     await c.query("update offers set spent_paise = spent_paise - $2 where id = $1", [v.offer_id, cost]);
-    if (v.cashback_paise) await emit(c, "cashback.reversed", `${v.id}:buyer`, v.user_id, { brand: v.name, paise: v.cashback_paise });
+    if (v.cashback_paise) await emit(c, "cashback.reversed", `${v.id}:buyer`, v.user_id, { brand: v.name, paise: v.cashback_paise, points: v.reward === "points" });
     if (v.sharer_paise) await emit(c, "cashback.reversed", `${v.id}:sharer`, v.sharer_id, { brand: v.name, paise: v.sharer_paise });
     return { id: v.id, status: "reversed" };
   };
@@ -229,18 +238,19 @@ export async function confirmDue(limit = 200): Promise<number> {
     // Concurrent batches can't deadlock if each takes everything it needs up front, in one order: new wallets, then all wallets.
     // This must come after picking the orders. One that came due in between would have its wallet made or locked too late.
     const owners = [...new Set(due.flatMap((v) => [v.user_id, v.sharer_id]).filter(Boolean))];
-    await c.query("insert into accounts (kind, owner_id) select 'user_available', o from unnest($1::uuid[]) o where not exists (select 1 from accounts a where a.kind = 'user_available' and a.owner_id = o) order by o on conflict do nothing", [owners]);
-    await c.query("select 1 from accounts where owner_id = any($1::uuid[]) and kind in ('user_pending','user_available') order by kind, owner_id for update", [owners]);
+    const fresh = [...new Set(due.flatMap((v) => [v.user_id && `${readyIn(v.reward)} ${v.user_id}`, v.sharer_id && `user_available ${v.sharer_id}`]).filter(Boolean))].map((s) => s.split(" "));
+    await c.query("insert into accounts (kind, owner_id) select k, o from unnest($1::text[], $2::uuid[]) x(k, o) where not exists (select 1 from accounts a where a.kind = k and a.owner_id = o) order by k, o on conflict do nothing", [fresh.map((f) => f[0]), fresh.map((f) => f[1])]);
+    await c.query("select 1 from accounts where owner_id = any($1::uuid[]) and kind in ('user_pending','user_available','points_pending','points_available') order by kind, owner_id for update", [owners]);
     for (const v of due) {
       await post(c, `confirm:${v.id}`, [
-        { kind: "user_pending", owner: v.user_id, amount: -v.cashback_paise },
-        { kind: "user_available", owner: v.user_id, amount: v.cashback_paise },
+        { kind: waitingIn(v.reward), owner: v.user_id, amount: -v.cashback_paise },
+        { kind: readyIn(v.reward), owner: v.user_id, amount: v.cashback_paise },
         { kind: "user_pending", owner: v.sharer_id, amount: -v.sharer_paise },
         { kind: "user_available", owner: v.sharer_id, amount: v.sharer_paise },
         { kind: "platform_pending", amount: -v.platform_paise },
         { kind: "platform_revenue", amount: v.platform_paise },
       ]);
-      if (v.cashback_paise) await emit(c, "cashback.unlocked", `${v.id}:buyer`, v.user_id, { brand: v.name, paise: v.cashback_paise });
+      if (v.cashback_paise) await emit(c, "cashback.unlocked", `${v.id}:buyer`, v.user_id, { brand: v.name, paise: v.cashback_paise, points: v.reward === "points" });
       if (v.sharer_paise) await emit(c, "cashback.unlocked", `${v.id}:sharer`, v.sharer_id, { brand: v.name, paise: v.sharer_paise });
     }
     await c.query("update conversions set status = 'confirmed' where id = any($1::uuid[])", [due.map((v) => v.id)]);
@@ -289,6 +299,42 @@ export async function settlePayout(id: string, status: "paid" | "failed" | "send
     } else await settle(c, p, status, reference, "team");
     await c.query("insert into audit_log (actor_id, action, target, data) values ($1,$2,$3,$4)", [actorId, `payout.${status}`, id, { reference }]);
   });
+}
+
+/** Swaps points for a gift card. A person buys it and enters its code, because no gift card supplier is connected. */
+export async function requestGift(userId: string, key: string, amount: number, shop: (typeof GIFT_CARDS)[number]) {
+  if (amount < GIFT_STEP || amount % GIFT_STEP) throw bad("amount", `Gift cards come in steps of ${points(GIFT_STEP)}.`);
+  return tx(async (c) => {
+    const [g] = await q(c, "insert into gift_cards (user_id, idempotency_key, shop, amount_paise) values ($1,$2,$3,$4) on conflict (user_id, idempotency_key) do nothing returning id", [userId, key, shop, amount]);
+    if (!g) {
+      const [old] = await q(c, "select id, amount_paise, shop from gift_cards where user_id = $1 and idempotency_key = $2", [userId, key]);
+      if (old.amount_paise !== amount || old.shop !== shop) throw conflict("key_reused", "That request was already used for a different gift card.");
+      return { id: old.id as string };
+    }
+    const [a] = await q(c, "select balance_paise b from accounts where kind = 'points_available' and owner_id = $1 for update", [userId]);
+    if ((a?.b ?? 0) < amount) throw bad("insufficient", "That’s more points than you have.");
+    await post(c, `gift:${g.id}`, [{ kind: "points_available", owner: userId, amount: -amount }, { kind: "gift_clearing", amount }]);
+    return { id: g.id as string };
+  });
+}
+/** The team sends the card's code, or gives the points back. */
+export async function settleGift(id: string, r: { status: "sent"; code: string } | { status: "failed"; note: string }, actorId: string) {
+  return tx(async (c) => {
+    const [g] = await q(c, "select * from gift_cards where id = $1 for update", [id]);
+    if (!g) throw notFound();
+    if (g.status !== "requested") throw conflict("settled", "This gift card was already dealt with.");
+    const sent = r.status === "sent";
+    await c.query("update gift_cards set status = $2, code_enc = $3, note = $4, settled_at = now() where id = $1", [id, r.status, sent ? seal(r.code) : null, sent ? null : r.note]);
+    await post(c, `gift-settle:${id}`, [{ kind: "gift_clearing", amount: -g.amount_paise }, sent ? { kind: "external", amount: g.amount_paise } : { kind: "points_available", owner: g.user_id, amount: g.amount_paise }]);
+    // The code itself never goes in a message or the activity list.
+    if (sent) await emit(c, "gift.sent", id, g.user_id, { shop: g.shop, paise: g.amount_paise }); else await emit(c, "gift.failed", id, g.user_id, { shop: g.shop, paise: g.amount_paise, why: r.note });
+    await c.query("insert into audit_log (actor_id, action, target, data) values ($1,$2,$3,$4)", [actorId, `gift.${r.status}`, id, sent ? {} : { reason: r.note }]);
+  });
+}
+export async function giftCode(userId: string, id: string) {
+  const [g] = await q(pool, "select code_enc from gift_cards where id = $1 and user_id = $2 and status = 'sent'", [id, userId]);
+  if (!g?.code_enc) throw notFound("That gift card isn’t ready.");
+  return unseal(g.code_enc);
 }
 
 export async function fundBrand(brandId: string, amount: number, reference: string, actorId: string) {

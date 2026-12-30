@@ -16,7 +16,7 @@ type Send = (to: string, subject: string, text: string) => Promise<unknown>;
 export async function sendAlerts(send: Send = sendMail) {
   const due = await tx((c) => q(c, `update alerts a set sent_at = now() from (select key, sent_at was from alerts where resolved_at is null and (sent_at is null or sent_at < now() - interval '1 day') for update skip locked) d where a.key = d.key returning a.*, d.was`));
   if (!due.length) return 0;
-  const text = due.map((a) => `${a.title}${a.times > 1 ? ` (${a.times} times)` : ""}\n${a.detail}`).join("\n\n"), subject = due.length === 1 ? due[0].title : `${due.length} problems on Pehla`;
+  const text = due.map((a) => `${a.title}${a.times > 1 ? ` (${a.times} times)` : ""}\n${a.detail}`).join("\n\n"), subject = due.length === 1 ? due[0].title : `${due.length} problems on Cashvapas`;
   const sent = await Promise.allSettled([...config.ADMIN_EMAILS.map((to) => send(to, subject, `${text}\n\n${config.ADMIN_ORIGIN}/alerts`)),
     ...(config.ALERT_WEBHOOK ? [fetch(config.ALERT_WEBHOOK, { method: "POST", signal: AbortSignal.timeout(10_000), headers: { "content-type": "application/json" }, body: JSON.stringify({ text: `${text}\n${config.ADMIN_ORIGIN}/alerts` }) }).then((r) => { if (!r.ok) throw new Error(`alert webhook ${r.status}`); })] : [])]);
   // Nobody heard: put them back for the next round.
@@ -39,7 +39,7 @@ export async function checkBooks() {
     if (!(await q(c, "select pg_try_advisory_xact_lock(727275) ok"))[0].ok) return null;
     await c.query("set local statement_timeout = '5min'");
     return q(c, `select a.id from accounts a left join (select account_id, sum(amount_paise) s from entries group by 1) e on e.account_id = a.id
-      where a.kind in ('user_pending','user_available','brand_funds') and a.balance_paise <> coalesce(e.s, 0) limit 20`);
+      where a.kind in ('user_pending','user_available','points_pending','points_available','brand_funds') and a.balance_paise <> coalesce(e.s, 0) limit 20`);
   });
   if (wrong?.length) await raise("books", "The books don’t add up", `Accounts ${wrong.map((w) => w.id).join(", ")}. Pause withdrawals until you know why.`); else if (wrong) await clear("books");
 }

@@ -46,10 +46,10 @@ beforeEach(async () => {
   await admin.call("POST", `/v1/admin/offers/${offerId}/status`, { status: "live" });
   await admin.call("POST", `/v1/admin/brands/${brandId}/funds`, { amountPaise: 1000_00, reference: `UTR-${brandId}` });
 });
-const click = async (who: Me, ref?: string) => new URL((await who.call("POST", "/v1/clicks", { offerId, ref })).json().url).searchParams.get("pehla_click")!;
+const click = async (who: Me, ref?: string) => new URL((await who.call("POST", "/v1/clicks", { offerId, ref })).json().url).searchParams.get("cashvapas_click")!;
 function brandCall(url: string, body: object, over: Record<string, string> = {}) {
   const payload = JSON.stringify(body), ts = String(Math.floor(Date.now() / 1000));
-  return app.inject({ method: "POST", url, payload, headers: { "content-type": "application/json", "x-pehla-brand": brandId, "x-pehla-timestamp": ts, "x-pehla-signature": signBody(secret, ts, payload), ...over } });
+  return app.inject({ method: "POST", url, payload, headers: { "content-type": "application/json", "x-cashvapas-brand": brandId, "x-cashvapas-timestamp": ts, "x-cashvapas-signature": signBody(secret, ts, payload), ...over } });
 }
 const mature = () => pool.query("update conversions set confirm_at = now() - interval '1 minute' where brand_id = $1", [brandId]);
 const drain = async () => { while (await confirmDue()); };
@@ -151,8 +151,8 @@ test("concurrent orders and releases don't deadlock", async () => {
 });
 test("the order API rejects forged, stale and cross-brand calls", async () => {
   const me = await login(), body = { clickId: await click(me), orderId: "X1", amountPaise: 100_00 };
-  expect((await brandCall("/v1/orders", body, { "x-pehla-signature": "0".repeat(64) })).statusCode).toBe(401);
-  expect((await brandCall("/v1/orders", body, { "x-pehla-timestamp": "1000" })).statusCode).toBe(401);
+  expect((await brandCall("/v1/orders", body, { "x-cashvapas-signature": "0".repeat(64) })).statusCode).toBe(401);
+  expect((await brandCall("/v1/orders", body, { "x-cashvapas-timestamp": "1000" })).statusCode).toBe(401);
   expect((await brandCall("/v1/orders", { ...body, amountPaise: -5 })).statusCode).toBe(400);
   await expect(recordOrder(founder.user.id, body)).rejects.toThrow("Unknown click");
 });
@@ -183,7 +183,7 @@ async function makeDrop(slots: number, bps = 4000, startsIn = 0) {
   return r.json().id as string;
 }
 const claim = (who: Me, id: string) => who.call("POST", `/v1/drops/${id}/claim`, {});
-const clickOf = (r: any) => new URL(r.json().url).searchParams.get("pehla_click")!;
+const clickOf = (r: any) => new URL(r.json().url).searchParams.get("cashvapas_click")!;
 const taken = async (id: string) => (await q(pool, "select taken from drops where id = $1", [id]))[0].taken;
 
 test("a rush of 60 people for 10 places fills exactly 10", async () => {
@@ -259,7 +259,7 @@ test("each event becomes one notification, however many workers run", async () =
   expect(n.unread).toBe(2);
   await me.call("POST", "/v1/notifications/read", {});
   expect((await me.call("GET", "/v1/notifications")).json().unread).toBe(0);
-  expect((await founder.call("GET", "/v1/notifications")).json().items[0].title).toBe("Your first order from Pehla");
+  expect((await founder.call("GET", "/v1/notifications")).json().items[0].title).toBe("Your first order from Cashvapas");
 });
 test("a rolled-back order leaves no event behind", async () => {
   const me = await login(), c = await click(me), before = (await q(pool, "select count(*) n from events"))[0].n;
@@ -434,7 +434,7 @@ test("auto sign-in opens each app as its own person, side by side, and only for 
 test("the server won't start with auto sign-in in production or on a public address", async () => {
   const start = async (env: Record<string, string>) => { vi.resetModules(); for (const [k, v] of Object.entries(env)) vi.stubEnv(k, v); try { return await import("../src/config"); } finally { vi.unstubAllEnvs(); vi.resetModules(); } };
   await expect(start({ NODE_ENV: "production", APP_KEY: Buffer.alloc(32, 1).toString("base64"), SMTP_URL: "smtp://localhost" })).rejects.toThrow("AUTO_LOGIN");
-  await expect(start({ NODE_ENV: "development", WEB_ORIGIN: "https://pehla.example", ADMIN_ORIGIN: "https://admin.pehla.example" })).rejects.toThrow("AUTO_LOGIN");
+  await expect(start({ NODE_ENV: "development", WEB_ORIGIN: "https://cashvapas.example", ADMIN_ORIGIN: "https://admin.cashvapas.example" })).rejects.toThrow("AUTO_LOGIN");
 });
 test("an admin with a passkey can't get in with only a code", async () => {
   const boss = await loginAs({ email: "admin@campus.example" }, "9.2.2.2");

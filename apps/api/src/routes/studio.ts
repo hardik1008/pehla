@@ -1,10 +1,10 @@
 import type { FastifyInstance } from "fastify";
-import type { Studio, StudioDrop, Topup } from "@pehla/shared";
+import type { Studio, StudioDrop, Topup } from "@cashvapas/shared";
 import { z } from "zod";
 import { requireUser } from "../auth";
 import { config, isProd } from "../config";
 import { token } from "../crypto";
-import { pool, q } from "../db";
+import { pool, q, tx } from "../db";
 import { bad, conflict, notFound } from "../errors";
 import { balance } from "../ledger";
 import { checkTopup, promote, startTopup } from "../money";
@@ -62,7 +62,7 @@ export async function studioRoutes(app: FastifyInstance) {
       q(pool, "select count(*) n from missing_orders where brand_id = $1 and status = 'open'", [b.id]),
       q(pool, `select p.offer_id "offerId", p.starts_at "startsAt", p.ends_at "endsAt", p.amount_paise "amountPaise" from promotions p join offers o on o.id = p.offer_id where o.brand_id = $1 order by p.starts_at desc limit 20`, [b.id]),
     ]);
-    return { brand: { id: b.id, slug: b.slug, name: b.name, tagline: b.tagline, story: b.story, category: b.category, palette: b.palette, websiteUrl: b.website_url, status: b.status, fundsPaise, photo: b.photos[0] ?? null, photos: b.photos, customers: b.customers, rating: b.rating_count ? Math.round((b.rating_sum / b.rating_count) * 10) / 10 : null, ratings: b.rating_count, partner: false, traction: b.show_traction, campus: null }, offers, daily, drops, missing: m.n, promotions, pricing };
+    return { brand: { id: b.id, slug: b.slug, name: b.name, tagline: b.tagline, story: b.story, category: b.category, palette: b.palette, websiteUrl: b.website_url, status: b.status, fundsPaise, photo: b.photos[0] ?? null, photos: b.photos, customers: b.customers, rating: b.rating_count ? Math.round((b.rating_sum / b.rating_count) * 10) / 10 : null, ratings: b.rating_count, partner: false, reward: "cash", traction: b.show_traction, campus: null }, offers, daily, drops, missing: m.n, promotions, pricing };
   });
   // ---------- Money in ----------
   app.get("/v1/studio/topups", async (req): Promise<{ topups: Topup[] }> => {
@@ -95,7 +95,7 @@ export async function studioRoutes(app: FastifyInstance) {
       if (r) return { id: r.id };
       if ((await q(pool, "select 1 from brands where owner_id = $1", [u.id])).length) break;
     }
-    throw conflict("exists", "You already have a startup on Pehla.");
+    throw conflict("exists", "You already have a startup on Cashvapas.");
   });
   app.post("/v1/studio/offers", async (req) => {
     const b = await myBrand((await requireUser(req)).id), o = NewOffer.parse(req.body);
@@ -120,8 +120,12 @@ export async function studioRoutes(app: FastifyInstance) {
     if (d.bps <= o.member_bps) throw bad("rate", `A drop has to beat your usual rate of ${o.member_bps / 100}%.`);
     if (d.bps + o.sharer_bps + o.platform_bps > 9000) throw bad("rate", "Cashback, sharing and fees can’t add up to more than 90%.");
     try {
-      const [r] = await q(pool, "insert into drops (offer_id, user_bps, slots, starts_at, ends_at) values ($1,$2,$3,$4,$5) returning id", [o.id, d.bps, d.slots, d.startsAt, d.endsAt]);
-      return { id: r.id };
+      return await tx(async (c) => {
+        // The database refuses overlaps, but many at once would wait on each other in a circle. One at a time, each gets its answer.
+        await c.query("select pg_advisory_xact_lock(hashtextextended($1, 19))", [o.id]);
+        const [r] = await q(c, "insert into drops (offer_id, user_bps, slots, starts_at, ends_at) values ($1,$2,$3,$4,$5) returning id", [o.id, d.bps, d.slots, d.startsAt, d.endsAt]);
+        return { id: r.id as string };
+      });
     } catch (e: any) { if (e.code === "23P01") throw conflict("overlap", "This offer already has a drop at that time."); throw e; }
   });
 }

@@ -59,7 +59,7 @@ async function shop(funds = 100_000_00) {
 }
 /** Someone with unlocked cashback. */
 async function rich(paise: number) {
-  const s = await shop(), me = await login(), click = new URL((await createClick(s.offerId, me.user)).url).searchParams.get("pehla_click")!;
+  const s = await shop(), me = await login(), click = new URL((await createClick(s.offerId, me.user)).url).searchParams.get("cashvapas_click")!;
   await recordOrder(s.brandId, { clickId: click, orderId: `R${n}`, amountPaise: paise * 2 }); await confirmDue();
   return me;
 }
@@ -227,7 +227,7 @@ test("problems reach the team once, and again only if they come back", async () 
   await pool.query("update accounts set balance_paise = balance_paise - 1 where id = (select min(id) from accounts where kind = 'brand_funds')"); await checkBooks(); expect(await alerts()).not.toContain("books");
 });
 test("growth numbers leave out founders buying from themselves, and exports are safe to open", async () => {
-  const s = await shop(), me = await login(), buy = async (who: Me, id: string, ago: number) => { const k = new URL((await createClick(s.offerId, who.user)).url).searchParams.get("pehla_click")!; const v = await recordOrder(s.brandId, { clickId: k, orderId: id, amountPaise: 1_000_00 }); await pool.query("update conversions set created_at = now() - make_interval(days => $2) where id = $1", [v.id, ago]); };
+  const s = await shop(), me = await login(), buy = async (who: Me, id: string, ago: number) => { const k = new URL((await createClick(s.offerId, who.user)).url).searchParams.get("cashvapas_click")!; const v = await recordOrder(s.brandId, { clickId: k, orderId: id, amountPaise: 1_000_00 }); await pool.query("update conversions set created_at = now() - make_interval(days => $2) where id = $1", [v.id, ago]); };
   await buy(me, "G1", 80); await buy(me, "G2", 40); await buy(await login(), "G3", 80); await buy(s.founder, "G4", 80);
   const g = (await admin.call("GET", "/v1/admin/growth")).json(); expect(g).toMatchObject({ ripeBuyers: 2, cameBack: 1 }); expect(g.months).toHaveLength(12);
   expect(g.cohorts.reduce((t: number, c: any) => t + c.size, 0)).toBe(new Set((await q(pool, "select v.user_id u from conversions v join brands b on b.id = v.brand_id where v.status <> 'reversed' and v.user_id is distinct from b.owner_id")).map((r) => r.u)).size);

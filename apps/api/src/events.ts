@@ -1,17 +1,20 @@
-import { inr, pct, type PushTopic } from "@pehla/shared";
+import { inr, pct, points, type PushTopic } from "@cashvapas/shared";
 import type { PoolClient } from "pg";
 import { config } from "./config";
 import { pool, q, tx } from "./db";
 import { sendMail } from "./mail";
 import { Permanent, sendWhatsappUpdate, TEMPLATES, whatsappReady } from "./whatsapp";
 
-type Money = { brand: string; paise: number };
+type Money = { brand: string; paise: number; /** Points, not rupees. */ points?: boolean };
+const worth = (d: { paise: number; points?: boolean }) => (d.points ? points(d.paise) : inr(d.paise));
 export type EventMap = {
   "cashback.tracked": Money & { sharer: boolean; unlocks: string };
   "cashback.unlocked": Money;
   "cashback.reversed": Money;
   "payout.paid": { paise: number; upi: string };
   "payout.failed": { paise: number; upi: string };
+  "gift.sent": { shop: string; paise: number };
+  "gift.failed": { shop: string; paise: number; why: string };
   "brand.first_order": Money;
   "brand.low_funds": Money;
   "brand.topped_up": Money;
@@ -31,7 +34,7 @@ export type EventMap = {
 };
 export type EventType = keyof EventMap;
 const TOPIC: Record<EventType, PushTopic | null> = {
-  "cashback.tracked": "cashback", "cashback.unlocked": "cashback", "cashback.reversed": "cashback", "payout.paid": "payouts", "payout.failed": "payouts",
+  "cashback.tracked": "cashback", "cashback.unlocked": "cashback", "cashback.reversed": "cashback", "payout.paid": "payouts", "payout.failed": "payouts", "gift.sent": "payouts", "gift.failed": "payouts",
   "brand.first_order": "selling", "brand.low_funds": "selling", "drop.soon": "drops", "drop.new": "drops", "cashback.reduced": "cashback", "brand.hidden": "selling", "brand.back": "selling", "brand.topped_up": "selling", "missing.reported": "selling", "missing.declined": "cashback", "order.claimed": "selling", "order.corrected": "cashback", "chat.ask": "cashback", "push.test": null, "security.login": null, "security.changed": null,
 };
 // These can't wait for morning: a drop is about to start, or money didn't arrive.
@@ -42,14 +45,14 @@ export function pushTime(type: EventType, now = new Date()): Date {
   if (URGENT.has(type) || (h >= 8 && h < 22)) return now;
   return new Date(Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth(), ist.getUTCDate() + (h >= 22 ? 1 : 0), 8) - 330 * 60_000);
 }
-const EMAILED = new Set<EventType>(["brand.topped_up", "cashback.unlocked", "payout.paid", "payout.failed", "brand.first_order", "brand.low_funds", "drop.soon", "security.login", "security.changed", "brand.hidden", "missing.reported", "missing.declined", "order.claimed", "order.corrected"]);
+const EMAILED = new Set<EventType>(["brand.topped_up", "cashback.unlocked", "payout.paid", "payout.failed", "gift.sent", "gift.failed", "brand.first_order", "brand.low_funds", "drop.soon", "security.login", "security.changed", "brand.hidden", "missing.reported", "missing.declined", "order.claimed", "order.corrected"]);
 const time = (iso: string, o: Intl.DateTimeFormatOptions) => new Date(iso).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", ...o });
 
 const COPY: { [K in EventType]: (d: EventMap[K]) => { title: string; body: string; href: string } } = {
-  "cashback.tracked": (d) => ({ title: `${inr(d.paise)} is on its way`, body: `${d.sharer ? `A friend bought from ${d.brand} through your link` : `${d.brand} confirmed your order`}. It unlocks on ${time(d.unlocks, { day: "numeric", month: "long" })}.`, href: "/wallet" }),
-  "cashback.unlocked": (d) => ({ title: `${inr(d.paise)} unlocked`, body: `Your cashback from ${d.brand} is ready to withdraw.`, href: "/wallet" }),
-  "cashback.reversed": (d) => ({ title: `${inr(d.paise)} was cancelled`, body: `${d.brand} told us the order was returned or cancelled.`, href: "/wallet" }),
-  "cashback.reduced": (d) => ({ title: `Your cashback is now ${inr(d.paise)}`, body: `${d.brand} refunded part of your order.`, href: "/wallet" }),
+  "cashback.tracked": (d) => ({ title: `${worth(d)} ${d.points ? "are" : "is"} on ${d.points ? "their" : "its"} way`, body: `${d.sharer ? `A friend bought from ${d.brand} through your link` : `${d.brand} confirmed your order`}. It unlocks on ${time(d.unlocks, { day: "numeric", month: "long" })}.`, href: "/wallet" }),
+  "cashback.unlocked": (d) => ({ title: `${worth(d)} unlocked`, body: d.points ? `Your points from ${d.brand} are ready to swap for a gift card.` : `Your cashback from ${d.brand} is ready to withdraw.`, href: "/wallet" }),
+  "cashback.reversed": (d) => ({ title: `${worth(d)} ${d.points ? "were" : "was"} cancelled`, body: `${d.brand} told us the order was returned or cancelled.`, href: "/wallet" }),
+  "cashback.reduced": (d) => ({ title: d.points ? `You now get ${points(d.paise)}` : `Your cashback is now ${inr(d.paise)}`, body: `${d.brand} refunded part of your order.`, href: "/wallet" }),
   "brand.hidden": (d) => ({ title: `${d.brand} is hidden from shoppers`, body: `${d.why} We’ll show it again as soon as it works.`, href: "/studio" }),
   "brand.back": (d) => ({ title: `${d.brand} is back`, body: "Your store is connected again and shoppers can see your offers.", href: "/studio" }),
   "brand.topped_up": (d) => ({ title: `${inr(d.paise)} added to ${d.brand}`, body: "Your payment arrived and is ready to use.", href: "/studio" }),
@@ -60,12 +63,14 @@ const COPY: { [K in EventType]: (d: EventMap[K]) => { title: string; body: strin
   "chat.ask": (d) => ({ title: `Did you buy from ${d.brand}?`, body: "If you did, tell us what you paid to get your cashback. If not, there’s nothing to do.", href: "/wallet" }),
   "drop.new": (d) => ({ title: `${d.brand} has a drop coming`, body: `${pct(d.bps)} back for the first ${d.slots} buyers, on ${time(d.startsAt, { day: "numeric", month: "long", hour: "numeric", minute: "2-digit" })}.`, href: `/b/${d.slug}` }),
   "payout.paid": (d) => ({ title: `${inr(d.paise)} sent to your UPI`, body: `We paid ${d.upi}.`, href: "/wallet" }),
+  "gift.sent": (d) => ({ title: `Your ${inr(d.paise)} ${d.shop} gift card is ready`, body: "Open your wallet to see the code.", href: "/wallet" }),
+  "gift.failed": (d) => ({ title: `We couldn’t get your ${d.shop} gift card`, body: `${d.why} Your ${points(d.paise)} are back in your wallet.`, href: "/wallet" }),
   "payout.failed": (d) => ({ title: "Your withdrawal didn’t go through", body: `${inr(d.paise)} is back in your wallet. Check that ${d.upi} is right and try again.`, href: "/wallet" }),
-  "brand.first_order": (d) => ({ title: "Your first order from Pehla", body: `Someone just spent ${inr(d.paise)} at ${d.brand}.`, href: "/studio" }),
+  "brand.first_order": (d) => ({ title: "Your first order from Cashvapas", body: `Someone just spent ${inr(d.paise)} at ${d.brand}.`, href: "/studio" }),
   "brand.low_funds": (d) => ({ title: `${d.brand} is running low`, body: `You have ${inr(d.paise)} left. Your offers hide when it runs out.`, href: "/studio" }),
   "security.login": (d) => ({ title: "New sign-in to your account", body: `Someone signed in with ${d.device}. If that wasn’t you, sign them out now.`, href: "/account" }),
   "security.changed": (d) => ({ title: "Your account was changed", body: `${d.what}. If that wasn’t you, sign out other devices and contact us.`, href: "/account" }),
-  "push.test": () => ({ title: "Notifications are on", body: "This is what an update from Pehla looks like.", href: "/updates" }),
+  "push.test": () => ({ title: "Notifications are on", body: "This is what an update from Cashvapas looks like.", href: "/updates" }),
   "drop.soon": (d) => ({ title: `${pct(d.bps)} back at ${d.brand}, from ${time(d.startsAt, { hour: "numeric", minute: "2-digit" })}`, body: `Only the first ${d.slots} buyers get it.`, href: `/b/${d.slug}` }),
 };
 export const render = (type: EventType, data: any) => (COPY[type] as (d: any) => ReturnType<(typeof COPY)["payout.paid"]>)(data);
@@ -80,7 +85,7 @@ export async function emit<K extends EventType>(c: PoolClient, type: K, key: str
         and (c <> 'whatsapp' or (u.phone is not null and u.whatsapp_at is not null and not exists (select 1 from push_muted m where m.user_id = $3 and m.topic = $7))))
     insert into push_deliveries (event_id, device_id, next_at) select e.id, v.id, $6 from e join devices v on v.user_id = $3
       where not exists (select 1 from push_muted m where m.user_id = $3 and m.topic = $7)`,
-    [`${type}:${key}`, type, userId, data, type === "push.test" ? [] : ["inapp", ...(EMAILED.has(type) ? ["email"] : []), ...(TEMPLATES[type] ? ["whatsapp"] : [])], pushTime(type), TOPIC[type] ?? ""]);
+    [`${type}:${key}`, type, userId, data, type === "push.test" ? [] : ["inapp", ...(EMAILED.has(type) ? ["email"] : []), ...(TEMPLATES[type] && !("points" in data && data.points) ? ["whatsapp"] : [])], pushTime(type), TOPIC[type] ?? ""]);
 }
 
 const MAX_ATTEMPTS = 8;
