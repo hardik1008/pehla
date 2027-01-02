@@ -19,8 +19,8 @@ All three stay signed in next to each other, so keep three tabs open. To be two 
 ## Part 1: one stall sale, through all three apps
 | # | As | Do | You should see |
 |---|---|---|---|
-| 1 | Startup | **QR codes** → add a place called "Main gate" | A printable code with a link under it |
-| 2 | Student | Open that link in the student's browser tab | Tapri Labs, Main gate, and the offer |
+| 1 | Startup | **QR codes** → add a place called "Main gate" | A printable code, and **See what customers see** |
+| 2 | Student | Press **See what customers see**. It opens in the shop, where you're the student | Tapri Labs, Main gate, and the offer |
 | 3 | Student | Type a bill of 250 and continue | "Waiting for the seller" and a six-letter code |
 | 4 | Student | Press **I've paid** | "You said you paid". It must **not** say the seller received it |
 | 5 | Startup | **Orders** | The same bill, waiting |
@@ -33,12 +33,17 @@ All three stay signed in next to each other, so keep three tabs open. To be two 
 | 12 | Student | **Wallet** | The cashback is cancelled |
 
 ## Part 2: the seller shows a code
+Finish or cancel Part 1's order first: a shopper can have one waiting order at each startup.
+
 | # | As | Do | You should see |
 |---|---|---|---|
-| 1 | Startup | **New sale** → **Show them a code**, type 300 | A code on the screen |
-| 2 | Startup | Cancel it and make another | A different code |
+| 1 | Startup | **New sale** → **Show them a code**, type 300. If you've listed products, press **Type an amount instead** | A code on the screen |
+| 2 | Student | Press **Open it here, for testing** under the code | The bill, the cashback and the terms |
+| 3 | Student | Press **Yes, this is my bill** | "Waiting for the seller" |
+| 4 | Startup | The screen changes by itself. Press **I got ₹300** | The student's cashback is on its way |
+| 5 | Somebody new, in a private window | Open the same link | It was already used |
 
-You can't scan it with a phone here, because a phone can't open `localhost`. The automatic tests cover the scan, the customer's yes and the seller's confirmation.
+You can't scan with a phone here, because a phone can't open `localhost`. That test link only shows on a local or test copy.
 
 ## Part 3: a new startup, from nothing
 | # | As | Do | You should see |
