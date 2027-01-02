@@ -13,3 +13,8 @@ admin.{$DOMAIN} {
 	encode zstd gzip
 	reverse_proxy admin:3001
 }
+business.{$DOMAIN} {
+	import tls.caddy*
+	encode zstd gzip
+	reverse_proxy business:3002
+}

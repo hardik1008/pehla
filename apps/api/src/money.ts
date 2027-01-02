@@ -18,7 +18,7 @@ export async function startTopup(brandId: string, userId: string, amount: number
   try {
     const l = await razorpay("POST", "/payment_links", JSON.stringify({
       amount, currency: "INR", accept_partial: false, expire_by: Math.floor(Date.now() / 1000) + 3600, reference_id: t.id, description: "Funds for your startup on Cashvapas",
-      customer: { name: b.name }, notify: { sms: false, email: false }, reminder_enable: false, callback_url: `${config.WEB_ORIGIN}/studio?topup=${t.id}`, callback_method: "get" }));
+      customer: { name: b.name }, notify: { sms: false, email: false }, reminder_enable: false, callback_url: `${config.BUSINESS_ORIGIN}/money?topup=${t.id}`, callback_method: "get" }));
     await pool.query("update topups set link_id = $2 where id = $1", [t.id, l.id]);
     return { id: t.id, url: l.short_url };
   } catch (e) {
@@ -76,7 +76,7 @@ export async function payoutFlags(c: PoolClient, userId: string, id: string, amo
     exists (select 1 from payouts where lower(upi) = lower($3) and user_id <> $1) shared,
     (select coalesce(sum(amount_paise),0)::bigint from payouts where user_id = $1 and id <> $2 and status <> 'failed' and created_at > now() - interval '1 day') today,
     (select count(*) from conversions where user_id = $1) orders, (select count(*) from conversions where user_id = $1 and status = 'reversed') back,
-    (select count(*) from missing_orders where user_id = $1 and status = 'approved' and auto and created_at > now() - interval '90 days') reports,
+    (select count(*) from missing_orders where user_id = $1 and status = 'approved' and (auto or unanswered) and created_at > now() - interval '90 days') reports, (select created_at > now() - interval '7 days' from users where id = $1) fresh,
     (select count(*) from conversions where sharer_id = $1 and status <> 'reversed') shares, (select count(distinct user_id) from conversions where sharer_id = $1 and status <> 'reversed') friends`, [userId, id, upi]);
   const f: PayoutFlag[] = [];
   if (r.shared) f.push("shared_upi");
@@ -84,6 +84,7 @@ export async function payoutFlags(c: PoolClient, userId: string, id: string, amo
   if (r.orders >= 4 && r.back * 2 >= r.orders) f.push("returns");
   if (r.reports >= 3) f.push("reports");
   if (r.shares >= 5 && r.friends <= 2) f.push("sharing");
+  if (r.fresh) f.push("new_account");
   return f;
 }
 export const payoutsPaused = async () => (await q(pool, "select value from settings where key = 'payouts_paused'"))[0]?.value === true;

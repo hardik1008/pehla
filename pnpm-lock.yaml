@@ -45,6 +45,9 @@ importers:
 
   apps/api:
     dependencies:
+      '@cashvapas/shared':
+        specifier: workspace:*
+        version: link:../../packages/shared
       '@fastify/cookie':
         specifier: ^11.1.6
         version: 11.1.6
@@ -57,9 +60,6 @@ importers:
       '@fastify/rate-limit':
         specifier: ^11.3.1
         version: 11.3.1
-      '@cashvapas/shared':
-        specifier: workspace:*
-        version: link:../../packages/shared
       '@simplewebauthn/server':
         specifier: ^14.2.1
         version: 14.2.1
@@ -110,14 +110,48 @@ importers:
         specifier: ^5.1.2
         version: 5.1.2(@types/node@22.20.8)(vite@8.4.6(@types/node@22.20.8)(esbuild@0.28.2)(terser@5.51.4)(tsx@4.23.16))
 
-  apps/mobile:
+  apps/business:
     dependencies:
-      '@expo-google-fonts/anek-latin':
-        specifier: ^0.4.2
-        version: 0.4.2
       '@cashvapas/shared':
         specifier: workspace:*
         version: link:../../packages/shared
+      '@cashvapas/web-ui':
+        specifier: workspace:*
+        version: link:../../packages/web-ui
+      next:
+        specifier: 16.5.3
+        version: 16.5.3(@types/node@22.20.8)(babel-plugin-react-compiler@1.0.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
+      react:
+        specifier: 19.3.0
+        version: 19.3.0
+      react-dom:
+        specifier: 19.3.0
+        version: 19.3.0(react@19.3.0)
+      uqr:
+        specifier: 0.1.3
+        version: 0.1.3
+    devDependencies:
+      '@types/node':
+        specifier: ^22.20.8
+        version: 22.20.8
+      '@types/react':
+        specifier: ^19.3.4
+        version: 19.3.4
+      '@types/react-dom':
+        specifier: ^19.3.0
+        version: 19.3.0(@types/react@19.3.4)
+      typescript:
+        specifier: ~5.9.3
+        version: 5.9.3
+
+  apps/mobile:
+    dependencies:
+      '@cashvapas/shared':
+        specifier: workspace:*
+        version: link:../../packages/shared
+      '@expo-google-fonts/anek-latin':
+        specifier: ^0.4.2
+        version: 0.4.2
       expo:
         specifier: ~58.1.5
         version: 58.1.5(@babel/core@7.29.21)(@expo/dom-webview@58.0.2)(@expo/metro-runtime@58.0.19)(expo-router@58.1.2)(react-dom@19.3.0(react@19.3.0))(react-native-web@0.21.4(react-dom@19.3.0(react@19.3.0))(react@19.3.0))(react-native-worklets@0.13.3(@babel/core@7.29.21)(@react-native/metro-config@0.88.2(@babel/core@7.29.21))(react-native@0.88.2(@babel/core@7.29.21)(@react-native/metro-config@0.88.2(@babel/core@7.29.21))(@types/react@19.3.4)(react@19.3.0))(react@19.3.0))(react-native@0.88.2(@babel/core@7.29.21)(@react-native/metro-config@0.88.2(@babel/core@7.29.21))(@types/react@19.3.4)(react@19.3.0))(react@19.3.0)(typescript@5.9.3)
@@ -231,12 +265,12 @@ importers:
 
   packages/web-ui:
     dependencies:
-      '@fontsource-variable/anek-latin':
-        specifier: ^5.3.1
-        version: 5.3.1
       '@cashvapas/shared':
         specifier: workspace:*
         version: link:../shared
+      '@fontsource-variable/anek-latin':
+        specifier: ^5.3.1
+        version: 5.3.1
       '@simplewebauthn/browser':
         specifier: ^14.2.0
         version: 14.2.0
@@ -3895,6 +3929,9 @@ packages:
     hasBin: true
     peerDependencies:
       browserslist: '>= 4.21.0'
+
+  uqr@0.1.3:
+    resolution: {integrity: sha512-0rjE8iEJe4YmT9TOhwsZtqCMRLc5DXZUI2UEYUUg63ikBkqqE5EYWaI0etFe/5KUcmcYwLih2RND1kq+hrUJXA==}
 
   use-latest-callback@0.2.6:
     resolution: {integrity: sha512-FvRG9i1HSo0wagmX63Vrm8SnlUU3LMM3WyZkQ76RnslpBrX694AdG4A0zQBx2B3ZifFA0yv/BaEHGBnEax5rZg==}
@@ -8163,6 +8200,8 @@ snapshots:
       browserslist: 4.30.0
       escalade: 3.2.0
       picocolors: 1.1.1
+
+  uqr@0.1.3: {}
 
   use-latest-callback@0.2.6(react@19.3.0):
     dependencies:

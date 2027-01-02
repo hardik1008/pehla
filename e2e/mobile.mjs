@@ -15,8 +15,8 @@ const shot = async (n) => { if (!out) return; await p.waitForTimeout(700); await
 const tab = (n) => p.getByRole("tab", { name: n }).click(), see = (t) => p.getByText(t).filter({ visible: true }).first().waitFor();
 let failed;
 try {
-  await p.goto("http://localhost:8099/"); await p.getByRole("link", { name: /^Tapri Labs/ }).first().waitFor(); await see("Claim a place"); await shot("m1-discover");
-  await p.getByRole("button", { name: "Newest" }).click(); await p.waitForTimeout(500); await p.getByRole("button", { name: "Tech" }).click(); await p.getByRole("link", { name: /^Tapri Labs/ }).waitFor({ state: "detached" }); await p.getByRole("button", { name: "Everything" }).click();
+  await p.goto("http://localhost:8099/"); await p.getByRole("link", { name: /^(Sponsored\. )?Tapri Labs/ }).first().waitFor(); await see("Claim a place"); await shot("m1-discover");
+  await p.getByRole("button", { name: "Newest" }).click(); await p.waitForTimeout(500); await p.getByRole("button", { name: "Tech" }).click(); await p.getByRole("link", { name: /^(Sponsored\. )?Tapri Labs/ }).waitFor({ state: "detached" }); await p.getByRole("button", { name: "Everything" }).click();
   await p.getByRole("link", { name: /^Humm Audio/ }).first().click(); await see("From people who bought it"); await shot("m2-startup");
   await p.getByRole("button", { name: /Sign in and get/ }).click();
   if (email) { await p.getByText("Use email instead").click(); await p.getByLabel("Email").fill(email); await p.getByText("Email me a code").click(); }

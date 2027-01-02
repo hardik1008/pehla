@@ -2,18 +2,18 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import { randomBytes } from "node:crypto";
 import { isAmazon, type StudioOrders } from "@cashvapas/shared";
 import { z } from "zod";
-import { requireAdmin, requireConfirmed, requireUser } from "../auth";
+import { requireStaff, requireConfirmed, requireUser } from "../auth";
 import { ADAPTERS, detect, type Method } from "../connect/adapters";
 import { getConnection, ingest, retestClears, setUp, startTest } from "../connect/engine";
 import { safeFetch } from "../connect/safe-fetch";
 import { sha256 } from "../crypto";
 import { pool, q, tx } from "../db";
 import { bad, conflict, HttpError, notFound } from "../errors";
+import { categoryId, link, perPerson } from "../fields";
 import { decideMissing, sellerRecord } from "../missing";
-import { categoryId } from "./public";
+import { returnOrder } from "../place-orders";
 import { clearFeedCache } from "../feed-cache";
-import { link, myBrand } from "./studio";
-import { perPerson } from "./user";
+import { myBrand, mySales } from "../team";
 
 const Method_ = z.enum(Object.keys(ADAPTERS) as [Method, ...Method[]]);
 const Setup = z.object({ method: Method_, settings: z.record(z.string(), z.unknown()).default({}), secret: z.string().trim().min(8, "That secret looks too short.").max(200).optional() });
@@ -50,32 +50,40 @@ export async function connectRoutes(app: FastifyInstance) {
 
   // Orders the founder types in, for stores that sell in chats.
   app.post("/v1/studio/orders", async (req) => {
-    const b = await myBrand((await requireUser(req)).id);
+    const u = await requireUser(req), b = await mySales(u.id);
     const o = z.object({ code: z.string().trim().toUpperCase().regex(/^[A-Z0-9]{6}$/, "The code has six letters and numbers."), amountPaise: z.number().int().positive("Enter the amount they paid.").max(1e9) }).parse(req.body);
+    if ((await q(pool, "select 1 from orders o join clicks k on k.id = o.click_id where k.code = $1 and o.brand_id = $2", [o.code, b.id])).length) throw conflict("in_list", "This order is already in your list. Confirm it there.");
     const [x] = await q(pool, "select method from connections where brand_id = $1", [b.id]);
     if (x?.method !== "manual") throw conflict("method", "Your store reports orders by itself.");
-    const [k] = await q(pool, "select id from clicks where code = $1 and brand_id = $2", [o.code, b.id]);
+    const [k] = await q(pool, "select id, user_id from clicks where code = $1 and brand_id = $2", [o.code, b.id]);
     if (!k) throw notFound("We don’t know that code. Check it with your customer.");
+    if (!b.owner && k.user_id === u.id) throw conflict("own_code", "That’s your own code. Ask someone else on your team to enter it.");
     // After a cancelled entry the same code can be used again, so a wrong amount can be put right.
     const [{ n }] = await q(pool, "select count(*) n from conversions where click_id = $1 and status = 'reversed'", [k.id]) as any;
     const r = await ingest(b.id, "manual", { type: "order", click: k.id, orderId: n ? `${o.code}-${n + 1}` : o.code, amountPaise: o.amountPaise });
     if (r.status === "test") { await retestClears(b.id); clearFeedCache(); }
+    // Also fills in the name if an earlier try stopped right here.
+    else if (r.id) await pool.query("insert into brand_activity (brand_id, actor_id, action, target) select $1, $2, 'sale.added', $3::uuid where not exists (select 1 from brand_activity where target = $3::uuid and action = 'sale.added')", [b.id, u.id, r.id]);
     return { status: r.status };
   });
   app.get("/v1/studio/orders", async (req): Promise<StudioOrders> => {
-    const b = await myBrand((await requireUser(req)).id);
-    const [orders, missing] = await Promise.all([
-      q(pool, `select v.id, v.external_id "orderRef", v.amount_paise "amountPaise", v.refunded_paise "refundedPaise", v.cashback_paise + v.sharer_paise + v.platform_paise as "costPaise", v.status, v.source, v.created_at "createdAt", v.confirm_at "confirmAt", c.number
-        from conversions v left join customers c on c.brand_id = v.brand_id and c.user_id = v.user_id where v.brand_id = $1 order by v.created_at desc limit 50`, [b.id]),
-      q(pool, `select m.id, m.order_ref "orderRef", m.amount_paise "amountPaise", m.status, m.decide_by "decideBy", m.created_at "createdAt", k.created_at "clickedAt", k.code is not null chat, m.payment_ref "paymentRef" from missing_orders m join clicks k on k.id = m.click_id where m.brand_id = $1 and m.status = 'open' order by m.decide_by limit 50`, [b.id])]);
-    return { orders, missing };
+    const b = await mySales((await requireUser(req)).id), s = z.object({ q: z.string().trim().max(60).optional(), page: z.coerce.number().int().min(0).max(1000).default(0) }).parse(req.query), like = s.q ? `${s.q.replace(/^#/, "").replace(/[\\%_]/g, "\\$&")}%` : null;
+    const [found, missing] = await Promise.all([
+      q(pool, `select v.id, v.external_id "orderRef", v.amount_paise "amountPaise", v.refunded_paise "refundedPaise", v.cashback_paise + v.sharer_paise + v.platform_paise as "costPaise", (select coalesce(u.email, u.phone, 'Deleted account') from brand_activity a join users u on u.id = a.actor_id where a.target = v.id and a.action = 'sale.added' limit 1) "by", v.status, v.source, v.created_at "createdAt", v.confirm_at "confirmAt", c.number, o.id "placeOrderId", p.name place
+        from conversions v left join orders o on o.click_id = v.click_id left join places p on p.id = o.place_id left join customers c on c.brand_id = v.brand_id and c.user_id = v.user_id where v.brand_id = $1 and ($2::text is null or v.external_id ilike $2 or v.external_id ilike '#' || $2 or c.number::text = $3) order by v.created_at desc, v.id limit 51 offset $4`, [b.id, like, s.q?.replace(/\D/g, "") || null, s.page * 50]),
+      q(pool, `select m.id, m.order_ref "orderRef", m.amount_paise "amountPaise", m.status, m.decide_by "decideBy", m.created_at "createdAt", k.created_at "clickedAt", k.code is not null chat, k.in_person "atStall", m.payment_ref "paymentRef" from missing_orders m join clicks k on k.id = m.click_id where m.brand_id = $1 and m.status = 'open' order by m.decide_by limit 50`, [b.id])]);
+    // What things cost, who sold what, and answering reports are the owner's business.
+    const orders = found.slice(0, 50), next = found.length > 50 ? s.page + 1 : null;
+    return b.owner ? { orders, missing, next } : { next, orders: orders.map((o: any) => ({ ...o, costPaise: null, by: null })), missing: [] };
   });
   app.post("/v1/studio/orders/:id/cancel", async (req) => {
-    const b = await myBrand((await requireUser(req)).id), { id } = Id.parse(req.params);
-    const [v] = await q(pool, "select external_id, source from conversions where id = $1 and brand_id = $2", [id, b.id]);
+    const u = await requireUser(req), b = await mySales(u.id), { id } = Id.parse(req.params);
+    const [v] = await q(pool, "select v.external_id, o.id placed from conversions v left join orders o on o.click_id = v.click_id where v.id = $1 and v.brand_id = $2", [id, b.id]);
     if (!v) throw notFound();
+    if (v.placed) { await returnOrder(b.id, u.id, v.placed, { key: id }); return { ok: true }; }
     const [x] = await q(pool, "select method from connections where brand_id = $1", [b.id]);
     await ingest(b.id, x.method, { type: "cancel", orderId: v.external_id });
+    await pool.query("insert into brand_activity (brand_id, actor_id, action, target) select $1, $2, 'sale.returned', $3::uuid where not exists (select 1 from brand_activity where target = $3::uuid and action = 'sale.returned')", [b.id, u.id, id]);
     return { ok: true };
   });
   app.post("/v1/studio/missing/:id", async (req) => {
@@ -111,7 +119,7 @@ export async function connectRoutes(app: FastifyInstance) {
       // One that was just uploaded in another tab isn't on this list yet. Only the photo they chose to remove goes.
       const next = [...ids, ...photos.filter((p: string) => !ids.includes(p))].filter((p) => p !== remove);
       await c.query("update brands set photos = $2 where id = $1", [b.id, next]);
-      await c.query("delete from images where brand_id = $1 and id <> all($2)", [b.id, next]);
+      await c.query("delete from images i where brand_id = $1 and id = $2 and not exists (select 1 from products p where p.photo = i.id)", [b.id, remove && !next.includes(remove) && photos.includes(remove) ? remove : ""]);
     });
     clearFeedCache();
     return { ok: true };
@@ -127,7 +135,7 @@ export async function connectRoutes(app: FastifyInstance) {
     return commissionBps - publicBps;
   };
   app.post("/v1/admin/partners", async (req) => {
-    const admin = await requireAdmin(req);
+    const admin = await requireStaff(req, "settings");
     const p = z.object({ name: z.string().trim().min(2).max(40), tagline: z.string().trim().min(5).max(80), category: categoryId, websiteUrl: link, creditPaise: z.number().int().min(0).max(1e10).default(0), method: z.enum(["network", "tag"]).default("network"), reward: z.enum(["cash", "points", "none"]).default("cash"), inApp: z.boolean().default(true),
       commissionBps: bps.optional(), publicBps: bps.default(0), holdDays: z.number().int().min(0).max(90).default(0) }).parse(req.body), tag = p.method === "tag";
     if (tag && p.reward !== "none") throw bad("reward", "This store never tells us about orders, so we can’t give anything back for them.");
@@ -146,7 +154,7 @@ export async function connectRoutes(app: FastifyInstance) {
   });
   /** Networks change what they pay. Visits already made keep the rate they were promised. */
   app.post("/v1/admin/partners/:id/rates", async (req) => {
-    const admin = await requireAdmin(req), { id } = Id.parse(req.params), p = z.object({ commissionBps: bps, publicBps: bps }).parse(req.body);
+    const admin = await requireStaff(req, "settings"), { id } = Id.parse(req.params), p = z.object({ commissionBps: bps, publicBps: bps }).parse(req.body);
     await tx(async (c) => {
       const [b] = await q(c, "select reward from brands where id = $1 and kind = 'partner'", [id]);
       if (!b) throw notFound();
@@ -156,21 +164,21 @@ export async function connectRoutes(app: FastifyInstance) {
     clearFeedCache();
     return { ok: true };
   });
-  app.get("/v1/admin/brands/:id/connect", async (req) => { await requireAdmin(req); return { connection: await getConnection(Id.parse(req.params).id) }; });
-  app.get("/v1/admin/brands/:id/record", async (req) => { await requireAdmin(req); return sellerRecord(Id.parse(req.params).id); });
+  app.get("/v1/admin/brands/:id/connect", async (req) => { await requireStaff(req, "startups"); return { connection: await getConnection(Id.parse(req.params).id) }; });
+  app.get("/v1/admin/brands/:id/record", async (req) => { await requireStaff(req, "startups"); return sellerRecord(Id.parse(req.params).id); });
   app.post("/v1/admin/brands/:id/connect/test", async (req) => {
-    const admin = await requireAdmin(req), { id } = Id.parse(req.params); await mayVisit(req, admin.id);
+    const admin = await requireStaff(req, "startups"), { id } = Id.parse(req.params); await mayVisit(req, admin.id);
     const [b] = await q(pool, "select * from brands where id = $1", [id]);
     if (!b) throw notFound();
     return test(b);
   });
   app.post("/v1/admin/missing/:id", async (req) => {
-    const admin = await requireAdmin(req), d = z.discriminatedUnion("approve", [z.object({ approve: z.literal(true) }), z.object({ approve: z.literal(false), reason })]).parse(req.body);
+    const admin = await requireStaff(req, "support"), d = z.discriminatedUnion("approve", [z.object({ approve: z.literal(true) }), z.object({ approve: z.literal(false), reason })]).parse(req.body);
     await decideMissing(Id.parse(req.params).id, d.approve, d.approve ? null : d.reason, { admin: admin.id });
     return { ok: true };
   });
   app.post("/v1/admin/reviews/:id/hide", async (req) => {
-    const admin = await requireAdmin(req), { id } = Id.parse(req.params);
+    const admin = await requireStaff(req, "support"), { id } = Id.parse(req.params);
     await tx(async (c) => {
       await c.query("select 1 from brands where id = (select brand_id from reviews where id = $1) for no key update", [id]); // the same order as writing a review
       const [r] = await q(c, "update reviews set hidden = true where id = $1 and not hidden returning brand_id, rating", [id]);
@@ -182,7 +190,7 @@ export async function connectRoutes(app: FastifyInstance) {
   });
 }
 /** Re-encodes the photo, which also strips location data and anything hidden in the file. */
-export async function savePhoto(brandId: string, data: Buffer): Promise<string> {
+export async function savePhoto(brandId: string, data: Buffer, onPage = true): Promise<string> {
   const { default: sharp } = await import("sharp");
   const make = async (size: number) => sharp(data, { limitInputPixels: 50_000_000 }).rotate().resize(size, size, { fit: "inside", withoutEnlargement: true }).webp({ quality: 82 }).toBuffer();
   let large: Buffer, small: Buffer;
@@ -195,6 +203,10 @@ export async function savePhoto(brandId: string, data: Buffer): Promise<string> 
   await tx(async (c) => {
     // The brand first: adding the image also touches it, and two uploads doing that in the other order would block each other.
     const [b] = await q(c, "select photos from brands where id = $1 for update", [brandId]);
+    if (!onPage) {
+      if ((await q(c, "select count(*) n from images where brand_id = $1", [brandId]))[0].n >= 200) throw bad("full", "You’ve uploaded a lot of photos. Write to us from Help.");
+      return void (await c.query("insert into images (id, brand_id, small, large) values ($1,$2,$3,$4) on conflict do nothing", [id, brandId, small, large]));
+    }
     if (b.photos.includes(id)) return;
     if (b.photos.length >= 6) throw bad("full", "You can have six photos. Remove one first.");
     await c.query("insert into images (id, brand_id, small, large) values ($1,$2,$3,$4) on conflict do nothing", [id, brandId, small, large]);

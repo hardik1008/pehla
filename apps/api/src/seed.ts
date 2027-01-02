@@ -27,7 +27,7 @@ const B: [string, string, string, string, number, number, number, number, string
   ["Dand", "fitness", "Home strength kits, no gym needed", "Three resistance bands, one door anchor and a twelve-week plan inspired by the akhara.", 3, 12, 16, 5, "Cashback on the full kit", 1599],
 ];
 const mk = async (email: string, name: string, member: boolean, role = "user") =>
-  (await q(pool, "insert into users (email, name, is_member, role, ref_code) values ($1,$2,$3,$4,$5) returning id", [email, name, member, role, token(6)]))[0].id as string;
+  (await q(pool, "insert into users (email, name, is_member, role, ref_code, created_at) values ($1,$2,$3,$4,$5, now() - interval '60 days') returning id", [email, name, member, role, token(6)]))[0].id as string;
 const campus = async (slug: string, name: string, city: string, domain: string) => { const id = (await q(pool, "insert into campuses (slug, name, city) values ($1,$2,$3) returning id", [slug, name, city]))[0].id as string; await pool.query("insert into campus_domains values ($1,$2)", [domain, id]); return id; };
 const north = await campus("sample-north", "Sample Campus North", "Delhi", "campus.example"), west = await campus("sample-west", "Sample Campus West", "Pune", "west.example");
 const admin = await mk("admin@campus.example", "Admin", true, "admin");

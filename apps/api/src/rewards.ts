@@ -9,27 +9,35 @@ import { bad, conflict, HttpError, notFound } from "./errors";
 import { useClaim } from "./drops";
 import { emit } from "./events";
 import { balance, post } from "./ledger";
+import { WORKS_FOR } from "./team";
 import { payoutFlags } from "./money";
 import { payoutsOn } from "./razorpay";
 
+export const SUSPENDED = () => conflict("suspended", "Your startup is suspended, so sales can’t be added right now. Write to us from Help.");
+/** What an offer can still pay out: what's left of its budget, or of the startup's money if that's less. */
+const ROOM = "least(o.budget_paise - o.spent_paise, coalesce(a.balance_paise, 0) + b.credit_paise)";
+/** How much of one order counts, in whole tens of rupees. Never more than the startup can pay for, so a visit can't be promised money that isn't there. */
+export const capFor = (bps = "o.member_bps") => `(case when b.kind = 'partner' then o.order_cap_paise else least(o.order_cap_paise, floor(greatest(${ROOM}, 0) * 10000.0 / greatest(${bps} + o.sharer_bps + o.platform_bps, 1) / 1000) * 1000)::bigint end)`;
 /** Shared by offers and drops. Expects aliases o (offers), b (brands), a (brand_funds account). */
-export const OFFER_IS_OPEN = `o.status = 'live' and b.status = 'approved' and (o.ends_at is null or o.ends_at > now()) and o.spent_paise < o.budget_paise and coalesce(a.balance_paise, 0) + b.credit_paise > 0
+export const OFFER_IS_OPEN = `o.status = 'live' and b.status = 'approved' and (o.ends_at is null or o.ends_at > now()) and ${ROOM} > 0 and ${capFor()} >= 10000
   and exists (select 1 from connections x where x.brand_id = b.id and x.status = 'live')`;
 const LOW_FUNDS = 500_00;
 export async function resolveSharer(ref?: string): Promise<string | null> {
   return ref ? (await q(pool, "select id from users where ref_code = $1", [ref]))[0]?.id ?? null : null;
 }
 export type Visit = { url: string; code: string | null };
+/** Six letters and numbers a customer can read out to the seller. */
+export async function giveCode(db: Db, clickId: string): Promise<string> {
+  for (let i = 0; i < 5; i++) { const [k] = await q(db, "update clicks set code = $2 where id = $1 and not exists (select 1 from clicks where code = $2) returning code", [clickId, shortCode()]); if (k) return k.code; }
+  throw new Error("no free visit code");
+}
 /** Where to send the shopper, in whatever form their store understands. */
 export async function visit(db: Db, offer: { brand_id: string; landing_url: string; coupon: string | null }, clickId: string): Promise<Visit> {
   const [x] = await q(db, "select method, settings from connections where brand_id = $1", [offer.brand_id]);
   const landing = new URL(offer.landing_url);
   if (offer.coupon) landing.searchParams.set("coupon", offer.coupon);
   let code: string | null = null;
-  if (x.method === "manual") {
-    for (let i = 0; !code && i < 5; i++) code = (await q(db, "update clicks set code = $2 where id = $1 and not exists (select 1 from clicks where code = $2) returning code", [clickId, shortCode()]))[0]?.code ?? null;
-    if (!code) throw new Error("no free visit code");
-  }
+  if (x.method === "manual") code = await giveCode(db, clickId);
   return { url: adapter(x.method).link(landing.toString(), { id: clickId, code }, x.settings), code };
 }
 type Who = { id: string; isMember: boolean } | null;
@@ -39,25 +47,33 @@ const readyIn = (r: Reward) => r === "points" ? "points_available" as const : "u
 
 /** `landing` is a product page at the same store, for a deal. */
 export async function createClick(offerId: string, user: Who, ref?: string, how: { landing?: string; app?: boolean } = {}): Promise<Visit> {
-  const [o] = await q(pool, `
-    select o.*, b.owner_id, b.reward, b.in_app, b.name from offers o join brands b on b.id = o.brand_id
+  const { o, id } = await openVisit(pool, offerId, user, ref, how);
+  // A pasted link can carry someone else’s partner ID. The sale has to count for this visit.
+  return visit(pool, how.landing ? { brand_id: o.brand_id, landing_url: withoutTags(how.landing), coupon: null } : o, id);
+}
+/** Fixes who is buying and on what terms. `inPerson` means they are at the stall, so there is nowhere to send them. */
+export async function openVisit(db: Db, offerId: string, user: Who, ref?: string, how: { app?: boolean; inPerson?: boolean } = {}): Promise<{ o: any; id: string }> {
+  const sharer = await resolveSharer(ref);
+  const [o] = await q(db, `
+    select o.*, ${capFor()} order_cap_paise, ${ROOM} room, b.owner_id, b.reward, b.in_app, b.name, ${WORKS_FOR("b.id", "$2::uuid")} as works_here, ${WORKS_FOR("b.id", "$3::uuid")} as sharer_works_here from offers o join brands b on b.id = o.brand_id
     left join accounts a on a.kind = 'brand_funds' and a.owner_id = b.id
-    where o.id = $1 and ${OFFER_IS_OPEN}`, [offerId]);
+    where o.id = $1 and ${OFFER_IS_OPEN}`, [offerId, user?.id ?? null, sharer]);
   if (!o) throw notFound("This offer has ended.");
   if (how.app && !o.in_app) throw conflict("web_only", `${o.name} doesn’t allow its links in apps. Open it from our website.`);
   // A store that gives nothing back has nothing to match to a person, so we don’t keep who visited.
   if (o.reward === "none") user = null;
-  const sharer = await resolveSharer(ref);
-  // Founders can't earn on their own brand, and nobody earns by sharing with themselves.
-  const sharerId = sharer && sharer !== user?.id && sharer !== o.owner_id ? sharer : null;
-  const userBps = !user || user.id === o.owner_id ? 0 : user.isMember ? o.member_bps : o.public_bps;
-  const [click] = await q(pool, `
-    insert into clicks (offer_id, brand_id, user_id, sharer_id, user_bps, sharer_bps, platform_bps, order_cap_paise, hold_days, reward)
-    values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) returning id`,
-    [o.id, o.brand_id, user?.id ?? null, sharerId, userBps, sharerId ? o.sharer_bps : 0, o.platform_bps, o.order_cap_paise, o.hold_days, o.reward]);
-  // A pasted link can carry someone else’s partner ID. The sale has to count for this visit.
-  return visit(pool, how.landing ? { brand_id: o.brand_id, landing_url: withoutTags(how.landing), coupon: null } : o, click.id);
+  // Founders and their employees can't earn on their own brand, and nobody earns by sharing with themselves.
+  const sharerId = sharer && sharer !== user?.id && sharer !== o.owner_id && !o.sharer_works_here ? sharer : null;
+  const userBps = !user || user.id === o.owner_id || o.works_here ? 0 : user.isMember ? o.member_bps : o.public_bps;
+  const [click] = await q(db, `
+    insert into clicks (offer_id, brand_id, user_id, sharer_id, user_bps, sharer_bps, platform_bps, order_cap_paise, hold_days, reward, in_person)
+    values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) returning id`,
+    [o.id, o.brand_id, user?.id ?? null, sharerId, userBps, sharerId ? o.sharer_bps : 0, o.platform_bps, o.order_cap_paise, o.hold_days, o.reward, !!how.inPerson]);
+  return { o, id: click.id };
 }
+
+/** Even for food: long enough to put a wrong amount right, and for a bad top-up to show. */
+const MIN_IN_PERSON_DAYS = 1;
 
 /** A brand reports an order. Safe to retry: the same order id always returns the same conversion. */
 export async function recordOrder(brandId: string, input: { clickId: string; orderId: string; amountPaise: number }, how: { source?: string; asOf?: Date; at?: string; c?: PoolClient } = {}) {
@@ -69,9 +85,12 @@ export async function recordOrder(brandId: string, input: { clickId: string; ord
     await lockVisit(c, k.id);
     const waiting = await q(c, "select id, amount_paise from missing_orders where click_id = $1 and status in ('open','escalated') for update", [k.id]), reports = waiting.map((m) => m.id);
     // A chat seller types the amount themselves. Typing a much smaller one mustn't quietly settle what the customer says they paid.
-    const said = how.source === "manual" && waiting.find((m) => input.amountPaise < m.amount_paise * 0.7);
+    const typed = how.source === "manual" || how.source === "place";
+    // A connected store still tells us about orders already on their way, and their cashback waits. Nobody types in new ones.
+    if (typed && (await q(c, "select 1 from brands where id = $1 and status = 'suspended'", [brandId])).length) throw SUSPENDED();
+    const said = typed && waiting.find((m) => input.amountPaise < m.amount_paise * 0.7);
     if (said) throw conflict("amount_differs", `Your customer says they paid ${inr(said.amount_paise)}. If that’s wrong, answer No to their order and say why.`);
-    if (how.source === "manual" && (await q(c, "select 1 from conversions where click_id = $1 and checked_at is not null", [k.id])).length) throw conflict("checked", "Our team has already checked this order, so it can’t be entered again.");
+    if (typed && (await q(c, "select 1 from conversions where click_id = $1 and checked_at is not null", [k.id])).length) throw conflict("checked", "Our team has already checked this order, so it can’t be entered again.");
     await lockOrder(c, brandId, input.orderId);
     const existing = async () => {
       const [old] = await q(c, "select id, status, amount_paise, click_id from conversions where brand_id = $1 and external_id = $2", [brandId, input.orderId]);
@@ -84,7 +103,7 @@ export async function recordOrder(brandId: string, input: { clickId: string; ord
       if (m) {
         // From here on it goes by the store's number, so the store can still send it back.
         await c.query("update conversions set external_id = $2, amount_paise = $3, source = $4 where id = $1", [m.id, input.orderId, input.amountPaise, how.source ?? "api"]);
-        await heardFrom(c, brandId);
+        if (!k.in_person) await heardFrom(c, brandId); // a sale at the stall says nothing about the website
         return { id: m.id as string, status: (await applyEarly(c, brandId, input.orderId, how.at)) ?? (m.status as string), duplicate: true };
       }
     }
@@ -100,7 +119,7 @@ export async function recordOrder(brandId: string, input: { clickId: string; ord
     const [v] = k.fresh ? await q(c, `
       insert into conversions (click_id, brand_id, offer_id, external_id, user_id, sharer_id, amount_paise, cashback_paise, sharer_paise, platform_paise, confirm_at, claim_id, user_bps, source, reward)
       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10, now() + make_interval(days => $11), $12, $13, $14, $15) on conflict (brand_id, external_id) do nothing returning id, status, confirm_at`,
-      [k.id, brandId, k.offer_id, input.orderId, k.user_id, k.sharer_id, input.amountPaise, s.cashback, s.sharer, s.platform, k.hold_days, claimId, userBps, how.source ?? "api", k.reward]) : [];
+      [k.id, brandId, k.offer_id, input.orderId, k.user_id, k.sharer_id, input.amountPaise, s.cashback, s.sharer, s.platform, k.in_person ? Math.max(k.hold_days, MIN_IN_PERSON_DAYS) : k.hold_days, claimId, userBps, how.source ?? "api", k.reward]) : [];
     if (!v) {
       const old = await existing();
       if (!old) throw bad("click_expired", `Clicks count for ${config.attributionDays} days. This one is older.`);
@@ -127,7 +146,7 @@ export async function recordOrder(brandId: string, input: { clickId: string; ord
     }
     if (how.source !== "missing") {
       await c.query("update missing_orders set status = 'approved', decided_at = now() where id = any($1) and status in ('open','escalated')", [reports]);
-      await heardFrom(c, brandId);
+      if (!k.in_person) await heardFrom(c, brandId); // a sale at the stall says nothing about the website
     }
     return { id: v.id as string, status: (await applyEarly(c, brandId, input.orderId, how.at)) ?? (v.status as string), duplicate: false };
   };
@@ -163,6 +182,7 @@ export async function refundOrder(brandId: string, r: { orderId: string; refundI
     if (!v) return early(c, brandId, r.orderId, how, r);
     const [old] = await q(c, "select 1 from refunds where brand_id = $1 and refund_id = $2", [brandId, r.refundId]);
     if (old || v.status === "reversed") return { id: v.id, status: v.status };
+    if (v.checked_at) throw conflict("checked", "Our team has checked this order, so it can’t be changed here. Write to us if something is wrong.");
     if (v.status === "confirmed") throw conflict("already_confirmed", "The return window has closed and the cashback was released.");
     const refunded = Math.min(v.amount_paise, r.soFar ? Math.max(v.refunded_paise, r.amountPaise) : v.refunded_paise + r.amountPaise);
     if (refunded === v.refunded_paise) return { id: v.id, status: v.status };
@@ -182,6 +202,13 @@ export async function refundOrder(brandId: string, r: { orderId: string; refundI
   return how.c ? run(how.c) : tx(run);
 }
 
+/** Only people who kept something they bought can have a review up. Otherwise an order made and returned could buy one. */
+async function dropReview(c: PoolClient, brandId: string, userId: string | null) {
+  if (!userId || (await q(c, "select 1 from conversions where brand_id = $1 and user_id = $2 and status <> 'reversed' limit 1", [brandId, userId])).length) return;
+  await c.query("select 1 from brands where id = $1 for no key update", [brandId]);
+  const [r] = await q(c, "delete from reviews where brand_id = $1 and user_id = $2 and not hidden returning rating", [brandId, userId]);
+  if (r) await c.query("update brands set rating_sum = rating_sum - $2, rating_count = rating_count - 1 where id = $1", [brandId, r.rating]);
+}
 export async function reverseOrder(brandId: string, orderId: string, how: ReturnHow = {}): Promise<{ id: string; status: string }> {
   const run = async (c: PoolClient) => {
     await lockOrder(c, brandId, orderId);
@@ -201,6 +228,7 @@ export async function reverseOrder(brandId: string, orderId: string, how: Return
     await c.query("update offers set spent_paise = spent_paise - $2 where id = $1", [v.offer_id, cost]);
     if (v.cashback_paise) await emit(c, "cashback.reversed", `${v.id}:buyer`, v.user_id, { brand: v.name, paise: v.cashback_paise, points: v.reward === "points" });
     if (v.sharer_paise) await emit(c, "cashback.reversed", `${v.id}:sharer`, v.sharer_id, { brand: v.name, paise: v.sharer_paise });
+    await dropReview(c, brandId, v.user_id);
     return { id: v.id, status: "reversed" };
   };
   return how.c ? run(how.c) : tx(run);
@@ -226,13 +254,16 @@ export async function correctOrder(c: PoolClient, id: string, amountPaise: numbe
   await emit(c, "order.corrected", `${ref}:seller`, v.owner_id, { brand: v.name, paise: amountPaise, code: v.external_id, seller: true });
 }
 
+/** Online top-ups that could still be taken back by the bank. `b` is SQL for the brand's id. */
+export const FRESH = (b: string) => `(select coalesce(sum(t.amount_paise - t.returned_paise), 0) from topups t where t.brand_id = ${b} and t.status = 'paid' and t.paid_at > now() - make_interval(days => ${config.TOPUP_HOLD_DAYS}))`;
 /** Releases cashback whose return window has passed. Many workers can run this at once. */
 export async function confirmDue(limit = 200): Promise<number> {
   return tx(async (c) => {
     // A brand that is in debt must top up before its cashback is released: we never pay out money we haven't received.
+    // A new online payment can still be disputed, so until it has settled, only older money is released. A suspended brand waits for our team.
     const due = await q(c, `
       select v.*, b.name from conversions v join brands b on b.id = v.brand_id join accounts a on a.kind = 'brand_funds' and a.owner_id = v.brand_id
-      where v.status = 'pending' and v.confirm_at <= now() and a.balance_paise >= 0
+      where v.status = 'pending' and v.confirm_at <= now() and a.balance_paise >= ${FRESH("v.brand_id")} and b.status <> 'suspended'
         and not exists (select 1 from missing_orders m where m.conversion_id = v.id and m.status = 'escalated') -- our team is still looking
       order by v.confirm_at limit $1 for update of v skip locked`, [limit]);
     // Concurrent batches can't deadlock if each takes everything it needs up front, in one order: new wallets, then all wallets.
@@ -285,20 +316,19 @@ export async function settle(c: PoolClient, p: any, status: "paid" | "failed", r
   await emit(c, status === "paid" ? "payout.paid" : "payout.failed", p.id, p.user_id, { paise: p.amount_paise, upi: p.upi });
   await c.query("update alerts set resolved_at = now() where key = $1 and resolved_at is null", [`payout:${p.id}`]);
 }
-export async function settlePayout(id: string, status: "paid" | "failed" | "send", reference: string, actorId: string) {
-  return tx(async (c) => {
-    const [p] = await q(c, "select * from payouts where id = $1 for update", [id]);
-    if (!p) throw notFound();
-    if (p.status !== "requested") throw conflict("settled", "This withdrawal was already settled.");
-    // Paying by hand something that is already on its way would pay it twice.
-    if (p.stage === "queued" || p.stage === "sent") throw conflict("sending", "This one is already being sent automatically.");
-    if (status === "send") {
-      if (!payoutsOn) throw conflict("not_set_up", "Automatic withdrawals aren’t set up yet.");
-      if (p.stage !== "review") throw conflict("stuck", "This one was already tried. Look it up at Razorpay, then record what happened.");
-      await c.query("update payouts set stage = 'queued', next_at = now() where id = $1", [id]);
-    } else await settle(c, p, status, reference, "team");
-    await c.query("insert into audit_log (actor_id, action, target, data) values ($1,$2,$3,$4)", [actorId, `payout.${status}`, id, { reference }]);
-  });
+export const settlePayout = (id: string, status: "paid" | "failed" | "send", reference: string, actorId: string) => tx((c) => settlePayoutIn(c, id, status, reference, actorId));
+export async function settlePayoutIn(c: PoolClient, id: string, status: "paid" | "failed" | "send", reference: string, actorId: string) {
+  const [p] = await q(c, "select * from payouts where id = $1 for update", [id]);
+  if (!p) throw notFound();
+  if (p.status !== "requested") throw conflict("settled", "This withdrawal was already settled.");
+  // Paying by hand something that is already on its way would pay it twice.
+  if (p.stage === "queued" || p.stage === "sent") throw conflict("sending", "This one is already being sent automatically.");
+  if (status === "send") {
+    if (!payoutsOn) throw conflict("not_set_up", "Automatic withdrawals aren’t set up yet.");
+    if (p.stage !== "review") throw conflict("stuck", "This one was already tried. Look it up at Razorpay, then record what happened.");
+    await c.query("update payouts set stage = 'queued', next_at = now() where id = $1", [id]);
+  } else await settle(c, p, status, reference, "team");
+  await c.query("insert into audit_log (actor_id, action, target, data) values ($1,$2,$3,$4)", [actorId, `payout.${status}`, id, { reference }]);
 }
 
 /** Swaps points for a gift card. A person buys it and enters its code, because no gift card supplier is connected. */
@@ -337,11 +367,10 @@ export async function giftCode(userId: string, id: string) {
   return unseal(g.code_enc);
 }
 
-export async function fundBrand(brandId: string, amount: number, reference: string, actorId: string) {
-  return tx(async (c) => {
-    if (!(await q(c, "select 1 from brands where id = $1", [brandId])).length) throw notFound();
-    const fresh = await post(c, `fund:${reference}`, [{ kind: "external", amount: -amount }, { kind: "brand_funds", owner: brandId, amount }]);
-    if (!fresh) throw conflict("reference_used", "That bank reference was already credited.");
-    await c.query("insert into audit_log (actor_id, action, target, data) values ($1,'brand.fund',$2,$3)", [actorId, brandId, { amount, reference }]);
-  });
+export const fundBrand = (brandId: string, amount: number, reference: string, actorId: string) => tx((c) => fundBrandIn(c, brandId, amount, reference, actorId));
+export async function fundBrandIn(c: PoolClient, brandId: string, amount: number, reference: string, actorId: string) {
+  if (!(await q(c, "select 1 from brands where id = $1", [brandId])).length) throw notFound();
+  const fresh = await post(c, `fund:${reference}`, [{ kind: "external", amount: -amount }, { kind: "brand_funds", owner: brandId, amount }]);
+  if (!fresh) throw conflict("reference_used", "That bank reference was already credited.");
+  await c.query("insert into audit_log (actor_id, action, target, data) values ($1,'brand.fund',$2,$3)", [actorId, brandId, { amount, reference }]);
 }

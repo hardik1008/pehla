@@ -105,7 +105,7 @@ test("a deal counts as a visit only where the network takes product links", asyn
   const url = new URL((await me.call("POST", `/v1/deals/${id}/visit`, {})).json().url); expect(url.searchParams.get("u")).toBe("https://www.myntra.example/tee/9?size=M");
   await s.post({ sub: url.searchParams.get("sub")!, oid: "A", sale: "499" }); expect((await wallet(me)).pendingPaise).toBe(24_95);
   const flat = await store(network("flat.example", { template: "https://net.example/c?sub={click}" })), f = await deal("Mug ₹99 https://flat.example/mug"); expect((await inShop(f)).store).toMatchObject({ slug: flat.slug, tracked: false }); expect((await me.call("POST", `/v1/deals/${f}/visit`, {})).json().url).toBe("https://flat.example/mug");
-  await admin.call("POST", `/v1/admin/brands/${s.id}/status`, { status: "suspended" }); expect((await inShop(id)).store).toBeNull();
+  await admin.call("POST", `/v1/admin/brands/${s.id}/status`, { status: "suspended", reason: "Under review" }); expect((await inShop(id)).store).toBeNull();
   await admin.call("POST", `/v1/admin/deals/${id}/remove`, {}); expect((await me.call("POST", `/v1/deals/${id}/visit`, {})).statusCode).toBe(404); await ledgerIsSound();
 });
 

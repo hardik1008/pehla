@@ -1,7 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import type { Growth } from "@cashvapas/shared";
 import { z } from "zod";
-import { requireAdmin, requireAdminConfirmed } from "../auth";
+import { requireStaff, requireStaffConfirmed } from "../auth";
 import { pool, q, tx } from "../db";
 /** Orders that count when we judge the business: not returned, and not founders buying from themselves. */
 const REAL = "v.status <> 'reversed' and v.user_id is not null and v.user_id is distinct from b.owner_id";
@@ -19,12 +19,12 @@ const cell = (v: unknown) => { const s = v instanceof Date ? v.toISOString().sli
 export async function growthRoutes(app: FastifyInstance) {
   let last: { at: number; value: Promise<Growth> } | undefined;
   app.get("/v1/admin/growth", async (req): Promise<Growth> => {
-    await requireAdmin(req);
+    await requireStaff(req, "reports");
     if (!last || Date.now() - last.at > 60_000) { const mine = { at: Date.now(), value: growth() }; last = mine; mine.value.catch(() => { if (last === mine) last = undefined; }); }
     return last.value;
   });
   app.get("/v1/admin/export", async (req): Promise<{ name: string; csv: string }> => {
-    const admin = await requireAdminConfirmed(req), p = z.object({ what: z.enum(["fees", "topups", "withdrawals"]), month: z.string().regex(/^20\d\d-(0[1-9]|1[0-2])$/, "Choose a month.") }).parse(req.query);
+    const admin = await requireStaffConfirmed(req, "money"), p = z.object({ what: z.enum(["fees", "topups", "withdrawals"]), month: z.string().regex(/^20\d\d-(0[1-9]|1[0-2])$/, "Choose a month.") }).parse(req.query);
     const from = new Date(`${p.month}-01T00:00:00+05:30`), [y, m] = p.month.split("-").map(Number) as [number, number], to = new Date(`${m === 12 ? y + 1 : y}-${String((m % 12) + 1).padStart(2, "0")}-01T00:00:00+05:30`);
     const r = await tx(async (c) => { await c.query("set local statement_timeout = '30s'"); await c.query("insert into audit_log (actor_id, action, target, data) values ($1,'money.exported',$2,$3)", [admin.id, p.what, { month: p.month }]); return c.query(EXPORTS[p.what], [from, to]); });
     return { name: `cashvapas-${p.what}-${p.month}.csv`, csv: [r.fields.map((f) => f.name), ...r.rows.map((x) => r.fields.map((f) => x[f.name]))].map((l) => l.map(cell).join(",")).join("\r\n") };

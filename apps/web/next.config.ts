@@ -7,7 +7,11 @@ const config: NextConfig = {
   poweredByHeader: false,
   devIndicators: false,
   output: "standalone",
+  // Lets a second copy run from the same folder, for tests.
+  distDir: process.env.NEXT_DIST_DIR ?? ".next",
   outputFileTracingRoot: fileURLToPath(new URL("../../", import.meta.url)),
+  // Founders have their own app. Old links, emails and bookmarks still work.
+  redirects: async () => [{ source: "/studio/:path*", destination: `${process.env.NEXT_PUBLIC_BUSINESS_URL ?? "http://localhost:3002"}/:path*`, permanent: false }],
   // The admin API is only reachable through the admin app.
   rewrites: async () => [{ source: "/api/:path((?!v1/admin(?:/|$)).*)", destination: `${process.env.API_URL ?? "http://localhost:4000"}/:path` }],
   headers: async () => [{ source: "/:path*", headers: [

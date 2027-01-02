@@ -31,6 +31,12 @@ Run `./deploy/start.sh`, then try one ₹500 top-up and one ₹100 withdrawal wi
 | No clear answer for 20 hours | Stops and waits for a person, who must look it up at Razorpay first |
 | A top-up is refunded or lost in a dispute | Taken back out of the startup's funds |
 
+**Two people for large amounts.** A payment typed in by hand of ₹10,000 or more waits in **To approve** until a second person agrees (`SECOND_PERSON_FROM_PAISE`).
+
+**Money back to a startup.** A founder can ask for unused funds. Online top-ups can come back out after 3 days (`TOPUP_HOLD_DAYS`), and our team sends each one.
+
+**Bank match** compares each day's Razorpay payments and payouts with the books, and lists anything that doesn't agree.
+
 **Pause all** in Withdrawals stops everything at once. Use it first if anything looks wrong.
 
 ## Try it without money

@@ -204,13 +204,15 @@ test("a store that goes quiet is judged by its own history", async () => {
 // ---------- Missing orders ----------
 const report = (me: Me, click: string, orderRef = "M1", amountPaise = 500_00) => me.call("POST", "/v1/missing", { clickId: click, orderRef, amountPaise });
 const late = () => pool.query("update missing_orders set decide_by = now() - interval '1 second' where status = 'open'");
-test("silence means yes: an unanswered report is approved after the deadline, once", async () => {
+const team = async (click: string, approve = true) => admin.call("POST", `/v1/admin/missing/${(await q(pool, "select id from missing_orders where click_id = $1 order by created_at desc limit 1", [click]))[0].id}`, approve ? { approve } : { approve, reason: "No proof of this order" });
+test("silence never pays: an unanswered report goes to our team after the deadline, and counts against the seller", async () => {
   await certifyShopify(); const me = await login(), click = clickIn((await shop(me)).url), stranger = await login();
   expect((await report(stranger, click)).statusCode).toBe(404); expect((await report(me, click)).statusCode).toBe(200); expect((await report(me, click, "M2")).json().code).toBe("reported");
   await settleOverdue(); expect(await pending(me)).toBe(0); // not before time
   await pool.query("update clicks set created_at = now() - interval '29 days' where id = $1", [click]); await pool.query("update missing_orders set created_at = now() - interval '3 days' where click_id = $1", [click]); await pool.query("update clicks set created_at = now() - interval '31 days' where id = $1", [click]);
-  await late(); await Promise.all([settleOverdue(), settleOverdue(), settleOverdue()]); expect(await pending(me)).toBe(50_00); // judged by when they reported it
-  expect((await me.call("GET", "/v1/visits")).json().reports[0]).toMatchObject({ status: "approved", auto: true });
+  await late(); await Promise.all([settleOverdue(), settleOverdue(), settleOverdue()]); expect(await pending(me)).toBe(0);
+  expect(await q(pool, "select status, unanswered from missing_orders where click_id = $1", [click])).toEqual([{ status: "escalated", unanswered: true }]); expect((await admin.call("GET", `/v1/admin/brands/${brandId}/record`)).json()).toMatchObject({ silent: 1 });
+  await Promise.all([team(click), team(click)]); expect(await pending(me)).toBe(50_00); // judged by when they reported it
   await paid(1, click); expect(await pending(me)).toBe(50_00); await ledgerIsSound();
 });
 test("a report and the real order arriving together pay once", async () => {
@@ -230,14 +232,16 @@ test("declining needs a reason, and the shopper can ask our team", async () => {
   expect((await me.call("POST", `/v1/missing/${m.id}/escalate`, {})).statusCode).toBe(404); await no(founder, { approve: false, reason: "We have no such order." });
   await late(); await settleOverdue(); expect(await pending(me)).toBe(0);
   expect((await other.call("POST", `/v1/missing/${m.id}/escalate`, {})).statusCode).toBe(404); expect((await me.call("POST", `/v1/missing/${m.id}/escalate`, {})).statusCode).toBe(200);
-  expect((await no(founder, { approve: false, reason: "Still no such order." })).statusCode).toBe(409); expect((await admin.call("GET", "/v1/admin/queue")).json().missing).toHaveLength(1);
+  expect((await no(founder, { approve: false, reason: "Still no such order." })).statusCode).toBe(409); expect((await admin.call("GET", "/v1/admin/queue")).json().missing.filter((x: any) => x.id === m.id)).toHaveLength(1);
   await admin.call("POST", `/v1/admin/missing/${m.id}`, { approve: true }); expect(await pending(me)).toBe(50_00); await ledgerIsSound();
 });
-test("someone who keeps winning by silence gets a person looking", async () => {
+test("someone whose reports keep being refused has to write to us, and a flood of reports raises an alarm", async () => {
   await certifyShopify(); const me = await login();
-  for (let i = 0; i < 4; i++) { await report(me, clickIn((await shop(me)).url), `F${i}`); await late(); await settleOverdue(); }
-  expect(await q(pool, "select status, count(*) n from missing_orders where user_id = $1 group by 1 order by 1", [me.user.id])).toEqual([{ status: "approved", n: 3 }, { status: "escalated", n: 1 }]);
   await Promise.all(Array.from({ length: 6 }, async (_, i) => report(me, clickIn((await shop(me)).url), `G${i}`))); expect((await q(pool, "select count(*) n from missing_orders where user_id = $1 and status in ('open','escalated')", [me.user.id]))[0].n).toBe(3);
+  await late(); await settleOverdue(); for (const { click_id } of await q(pool, "select click_id from missing_orders where user_id = $1", [me.user.id])) await team(click_id, false);
+  expect((await report(me, clickIn((await shop(me)).url), "H1")).json()).toMatchObject({ code: "too_many" }); expect((await q(pool, "select 1 from alerts where key like $1", [`reports:${brandId}:%`]))).toHaveLength(0);
+  for (let i = 0; i < 4; i++) { const who = await login(); for (let j = 0; j < 2; j++) expect((await report(who, clickIn((await shop(who)).url), `J${i}${j}`)).statusCode).toBe(200); }
+  expect((await q(pool, "select 1 from alerts where key like $1", [`reports:${brandId}:%`]))).toHaveLength(1);
 });
 
 // ---------- Chat orders, confirmed by both sides ----------
@@ -258,9 +262,9 @@ test("chat order: the shopper says what they paid, the seller says yes, and it p
   const { orders } = (await founder.call("GET", "/v1/studio/orders")).json(); expect(orders).toMatchObject([{ orderRef: v.code, source: "manual" }]);
   await founder.call("POST", `/v1/studio/orders/${orders[0].id}/cancel`, {}); expect(await pending(me)).toBe(0); expect((await paidChat(me, v.click)).json().code).toBe("returned"); await ledgerIsSound();
 });
-test("chat order: a silent seller is taken as yes, and a no goes to our team, not round again", async () => {
+test("chat order: a silent seller is never taken as yes, and a no goes to our team, not round again", async () => {
   await chatShop(); const me = await login(), a = await visitChat(me); await paidChat(me, a.click); await settleOverdue(); expect(await pending(me)).toBe(0);
-  await late(); await Promise.all([settleOverdue(), settleOverdue()]); expect(await pending(me)).toBe(50_00); expect(await claimOf(a.click)).toMatchObject({ status: "approved", auto: true });
+  await late(); await Promise.all([settleOverdue(), settleOverdue()]); expect(await pending(me)).toBe(0); expect(await claimOf(a.click)).toMatchObject({ status: "escalated", auto: false }); await team(a.click); expect(await pending(me)).toBe(50_00);
   await typeIn(a.code, 500_00); expect(await pending(me)).toBe(50_00); // the seller catches up later
   const b = await visitChat(me); await paidChat(me, b.click, 900_00); const { id } = await claimOf(b.click);
   await founder.call("POST", `/v1/studio/missing/${id}`, { approve: false, reason: "No payment from them." });
@@ -350,7 +354,10 @@ test("only buyers can review, once each, and the average stays right", async () 
 test("founders choose whether to share traction, and it only counts real orders", async () => {
   await certifyShopify(); const me = await login(), url = `/v1/brands/${slug}/traction`; await paid(1, clickIn((await shop(me)).url)); await paid(2, clickIn((await shop(me)).url)); await paid(3, clickIn((await shop(me)).url)); await shopify("orders/cancelled", { id: 3 });
   expect((await app.inject(url)).statusCode).toBe(404); await founder.call("POST", "/v1/studio/traction", { on: true });
-  expect((await app.inject(url)).json()).toMatchObject({ orders: 2, salesPaise: 1000_00, buyers: 1, repeatBuyers: 1, automatic: 2 });
+  // Orders that can still be sent back could be made just for this page, so they wait.
+  expect((await app.inject(url)).json()).toMatchObject({ orders: 0, salesPaise: 0, waiting: 2 });
+  await pool.query("update conversions set confirm_at = now() where brand_id = $1", [brandId]); await confirmDue(); expect((await app.inject(url)).json()).toMatchObject({ orders: 2, salesPaise: 1000_00, buyers: 1, repeatBuyers: 0, automatic: 2, waiting: 0 }); // one day isn't coming back
+  await pool.query("update conversions set created_at = now() - interval '3 days' where brand_id = $1 and external_id = '1'", [brandId]); expect((await app.inject(url)).json().repeatBuyers).toBe(1);
 });
 test("photos are re-encoded, stripped and limited", async () => {
   const img = (c: string, size = 600) => sharp({ create: { width: size, height: size, channels: 3, background: c } }).withExif({ IFD0: { Copyright: "SECRET-PLACE" } }).jpeg().toBuffer(), up = (b: Buffer, type = "image/jpeg") => founder.call("POST", "/v1/studio/photos", b, { "content-type": type });
@@ -375,10 +382,19 @@ test("sorting pages through every offer without repeats", async () => {
 test("admin actions only work from the admin site, and money needs a fresh check", async () => {
   const c = (await app.inject({ method: "POST", url: "/v1/auth/code", payload: { email: "admin@campus.example" }, remoteAddress: "10.9.9.9" })).json(), r = await app.inject({ method: "POST", url: "/v1/auth/verify", payload: { challengeId: c.challengeId, code: c.devCode }, remoteAddress: "10.9.9.9" });
   const cookie = `sid=${r.cookies.find((x) => x.name === "sid")!.value}`, send = (origin: string, url = `/v1/admin/brands/${brandId}/status`, payload: object = { status: "approved" }) => app.inject({ method: "POST", url, payload, headers: { cookie, origin } });
-  expect((await send("http://localhost:3000")).json().code).toBe("bad_origin"); expect((await send("https://evil.example")).json().code).toBe("bad_origin"); expect((await send("http://localhost:3001")).statusCode).toBe(200);
+  expect((await send("http://localhost:3000")).json().code).toBe("bad_origin"); expect((await send("http://localhost:3002")).json().code).toBe("bad_origin"); expect((await send("https://evil.example")).json().code).toBe("bad_origin"); expect((await send("http://localhost:3001")).statusCode).toBe(200);
   await pool.query("update sessions set confirmed_at = 'epoch' where user_id = $1", [admin.user.id]);
   const fund = [`/v1/admin/brands/${brandId}/funds`, { amountPaise: 100, reference: "UTR-FRESH" }] as const;
   expect((await send("http://localhost:3001", ...fund)).json().code).toBe("confirm_identity"); await pool.query("update sessions set confirmed_at = now() where user_id = $1", [admin.user.id]); expect((await send("http://localhost:3001", ...fund)).statusCode).toBe(200);
+});
+test("the business app can act for founders, and for nobody else's startup", async () => {
+  const c = (await app.inject({ method: "POST", url: "/v1/auth/code", payload: { email: "biz-origin@mail.example" }, remoteAddress: "10.9.9.8" })).json(), r = await app.inject({ method: "POST", url: "/v1/auth/verify", payload: { challengeId: c.challengeId, code: c.devCode }, remoteAddress: "10.9.9.8", headers: { origin: "http://localhost:3002" } });
+  const cookie = `sid=${r.cookies.find((x) => x.name === "sid")!.value}`, send = (origin: string, url: string, payload: object) => app.inject({ method: "POST", url, payload, headers: { cookie, origin } });
+  const mine = { name: "Origin Test", tagline: "Made in a hostel room", category: "food", palette: 1, websiteUrl: "https://wa.me/919811122233" };
+  expect((await send("https://evil.example", "/v1/studio/brand", mine)).json().code).toBe("bad_origin");
+  expect((await send("http://localhost:3002", "/v1/studio/brand", mine)).statusCode).toBe(200);
+  const [other] = (await pool.query("select id from offers where brand_id = $1 limit 1", [brandId])).rows;
+  if (other) expect((await send("http://localhost:3002", `/v1/studio/offers/${other.id}/status`, { status: "paused" })).statusCode).toBe(409);
 });
 test("only admins reach the team's pages", async () => {
   const me = await login(); for (const url of ["queue", "business", "people?q=abc", "reviews", "activity", `brands/${brandId}/connect`]) { expect((await me.call("GET", `/v1/admin/${url}`)).statusCode, url).toBe(403); expect((await app.inject(`/v1/admin/${url}`)).statusCode, url).toBe(401); expect((await admin.call("GET", `/v1/admin/${url}`)).statusCode, url).toBe(200); }
@@ -390,5 +406,5 @@ test("blocking someone ends their sessions, stops sign-in and is written down", 
   expect((await block(me.user.id, { on: true })).statusCode).toBe(400); expect((await block(admin.user.id, { on: true, reason: "testing" })).statusCode).toBe(409); expect((await block(me.user.id, { on: true, reason: "Fake orders" })).statusCode).toBe(200);
   expect((await me.call("GET", "/v1/wallet")).statusCode).toBe(401); expect((await login(mail)).user).toBeUndefined();
   await block(me.user.id, { on: false }); expect((await login(mail)).user.id).toBe(me.user.id);
-  expect((await admin.call("GET", "/v1/admin/activity")).json().entries.filter((e: any) => e.what === mail).map((e: any) => e.action)).toEqual(["people.unblocked", "people.blocked"]);
+  expect((await admin.call("GET", "/v1/admin/activity")).json().entries.filter((e: any) => e.what === mail && e.action !== "people.viewed").map((e: any) => e.action)).toEqual(["people.unblocked", "people.blocked"]);
 });

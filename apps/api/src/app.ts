@@ -15,10 +15,16 @@ import { communityRoutes } from "./routes/community";
 import { connectRoutes } from "./routes/connect";
 import { brandApiRoutes } from "./routes/brand-api";
 import { dealRoutes } from "./routes/deals";
+import { placeOrderRoutes } from "./routes/place-orders";
+import { orderSearchRoutes } from "./routes/order-search";
+import { productRoutes } from "./routes/products";
+import { profileRoutes } from "./routes/profile";
+import { supportRoutes } from "./routes/support";
 import { publicRoutes } from "./routes/public";
 import { raise } from "./ops";
 import { growthRoutes } from "./routes/growth";
 import { razorpayRoutes } from "./routes/razorpay";
+import { teamRoutes } from "./routes/team";
 import { studioRoutes } from "./routes/studio";
 import { userRoutes } from "./routes/user";
 import { whatsappRoutes } from "./routes/whatsapp";
@@ -34,7 +40,7 @@ export async function buildApp() {
   redis?.on("error", (e) => app.log.error(e, "redis"));
   app.addHook("onClose", async () => { redis?.disconnect(); });
   await app.register(helmet, { contentSecurityPolicy: false });
-  await app.register(cors, { origin: [config.WEB_ORIGIN, config.ADMIN_ORIGIN], credentials: true });
+  await app.register(cors, { origin: [config.WEB_ORIGIN, config.BUSINESS_ORIGIN, config.ADMIN_ORIGIN], credentials: true });
   await app.register(cookie);
   await app.register(rateLimit, { global: false, redis, skipOnError: true });
   // A whole campus can share one address, so the per-address limit only stops floods. Fair use is limited per person on each route.
@@ -71,6 +77,12 @@ export async function buildApp() {
   await app.register(razorpayRoutes);
   await app.register(growthRoutes);
   await app.register(studioRoutes);
+  await app.register(teamRoutes);
+  await app.register(placeOrderRoutes);
+  await app.register(productRoutes);
+  await app.register(profileRoutes);
+  await app.register(supportRoutes);
+  await app.register(orderSearchRoutes);
   await app.register(connectRoutes);
   await app.register(communityRoutes);
   await app.register(dealRoutes);

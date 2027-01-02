@@ -4,14 +4,15 @@ import { pool, q, tx } from "./db";
 import { conflict, notFound } from "./errors";
 import { brandCard } from "./cards";
 import { emit } from "./events";
-import { OFFER_IS_OPEN, resolveSharer, visit, type Visit } from "./rewards";
+import { WORKS_FOR } from "./team";
+import { capFor, OFFER_IS_OPEN, resolveSharer, visit, type Visit } from "./rewards";
 
 export const HOLD_MINUTES = 30;
 const GRACE_MINUTES = 15; // Stores may report an order a little late. The shopper shouldn't lose out.
 const MAX_ATTEMPTS = 3;
 
 export async function listDrops(): Promise<Drop[]> {
-  const rows = await q(pool, `select d.*, o.public_bps, o.member_bps, o.order_cap_paise, o.title, b.slug, b.name, b.tagline, b.category, b.palette, b.photos, b.customers, b.rating_sum, b.rating_count, b.kind, b.reward
+  const rows = await q(pool, `select d.*, o.public_bps, o.member_bps, ${capFor("d.user_bps")} order_cap_paise, o.title, b.slug, b.name, b.tagline, b.category, b.palette, b.photos, b.customers, b.rating_sum, b.rating_count, b.kind, b.reward
     from drops d join offers o on o.id = d.offer_id join brands b on b.id = o.brand_id left join accounts a on a.kind = 'brand_funds' and a.owner_id = b.id
     where d.status = 'approved' and d.ends_at > now() and d.starts_at < now() + interval '14 days' and ${OFFER_IS_OPEN}
     order by (d.taken >= d.slots), d.starts_at limit 30`);
@@ -26,12 +27,14 @@ export async function listDrops(): Promise<Drop[]> {
 export async function claimDrop(dropId: string, user: { id: string }, ref?: string): Promise<Visit & { expiresAt: string }> {
   const sharer = await resolveSharer(ref);
   return tx(async (c) => {
-    const [d] = await q(c, `select o.*, d.user_bps, d.slots, d.taken, d.starts_at > now() as early, d.ends_at <= now() as over, b.owner_id
+    const [d] = await q(c, `select o.*, ${capFor("d.user_bps")} order_cap_paise, d.user_bps, d.slots, d.taken, d.starts_at > now() as early, d.ends_at <= now() as over, b.owner_id, ${WORKS_FOR("b.id", "$2::uuid")} as works_here, ${WORKS_FOR("b.id", "$3::uuid")} as sharer_works_here
       from drops d join offers o on o.id = d.offer_id join brands b on b.id = o.brand_id left join accounts a on a.kind = 'brand_funds' and a.owner_id = b.id
-      where d.id = $1 and d.status = 'approved' and ${OFFER_IS_OPEN}`, [dropId]);
+      where d.id = $1 and d.status = 'approved' and ${OFFER_IS_OPEN}`, [dropId, user.id, sharer]);
     if (!d || d.over) throw notFound("This drop has ended.");
     if (d.early) throw conflict("not_started", "This drop hasn’t started yet.");
-    if (d.owner_id === user.id) throw conflict("own_brand", "You can’t claim a place in your own drop.");
+    if (d.owner_id === user.id || d.works_here) throw conflict("own_brand", "You can’t claim a place in your own drop.");
+    // A day-old account can hold one place at a time, so nobody empties the drops with a stack of new ones.
+    if ((await q(c, "select 1 from users u where u.id = $1 and u.created_at > now() - interval '1 day' and exists (select 1 from claims k where k.user_id = u.id and k.drop_id <> $2 and k.status = 'held' and k.expires_at > now())", [user.id, dropId])).length) throw conflict("one_at_a_time", "Your account is new, so you can hold one drop place at a time. Use the one you have first.");
     const soldOut = () => conflict("sold_out", "Every place is taken. Places can open up again if someone doesn’t order.");
     const mine = "select *, expires_at > now() as active from claims where drop_id = $1 and user_id = $2 for update";
     let [k] = await q(c, mine, [dropId, user.id]);
@@ -47,7 +50,7 @@ export async function claimDrop(dropId: string, user: { id: string }, ref?: stri
       if (k.attempts >= MAX_ATTEMPTS) throw conflict("too_many", "You’ve held a place three times without ordering, so it’s someone else’s turn.");
       [{ expires_at: expiresAt }] = await q(c, "update claims set status = 'held', attempts = attempts + 1, expires_at = now() + make_interval(mins => $2) where id = $1 returning expires_at", [k.id, HOLD_MINUTES]) as any;
     }
-    const sharerId = sharer && sharer !== user.id && sharer !== d.owner_id ? sharer : null;
+    const sharerId = sharer && sharer !== user.id && sharer !== d.owner_id && !d.sharer_works_here ? sharer : null;
     const [member] = await q(c, "select is_member from users where id = $1", [user.id]);
     const [click] = await q(c, `insert into clicks (offer_id, brand_id, user_id, sharer_id, user_bps, base_user_bps, sharer_bps, platform_bps, order_cap_paise, hold_days, claim_id)
       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) returning id`,

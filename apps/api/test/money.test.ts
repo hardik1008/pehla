@@ -9,10 +9,11 @@ import { pool, q } from "../src/db";
 import { migrate } from "../src/migrate";
 import { checkPayouts, checkTopups, sendPayouts } from "../src/money";
 import { checkBooks, raise, selfCheck, sendAlerts } from "../src/ops";
+import { matchBank, matchBankDays } from "../src/safety";
 import { confirmDue, createClick, recordOrder } from "../src/rewards";
 
 /** Stands in for Razorpay, following its documented behaviour: one payout per key, and a changed body under the same key is refused. */
-const bank = { payouts: new Map<string, any>(), bodies: new Map<string, string>(), links: new Map<string, any>(), calls: 0, mode: "ok" as "ok" | "lost" | "down" | "keys" | "badvpa" | "refuse", status: "processing" };
+const bank = { payouts: new Map<string, any>(), bodies: new Map<string, string>(), links: new Map<string, any>(), payments: [] as any[], settlements: [] as any[], calls: 0, mode: "ok" as "ok" | "lost" | "down" | "keys" | "badvpa" | "refuse", status: "processing" };
 const read = async (r: IncomingMessage) => { let s = ""; for await (const c of r) s += c; return s; };
 const server = createServer(async (req, res) => {
   const body = await read(req), send = (code: number, o: object) => { res.writeHead(code, { "content-type": "application/json" }); res.end(JSON.stringify(o)); }, no = (code: number, description: string, field = "") => send(code, { error: { code: "BAD_REQUEST_ERROR", description, field } });
@@ -31,6 +32,10 @@ const server = createServer(async (req, res) => {
     return send(200, bank.payouts.get(key));
   }
   if (req.method === "POST" && req.url === "/v1/payment_links") { const b = JSON.parse(body), id = `plink_${bank.links.size}`; bank.links.set(id, { id, amount: b.amount, amount_paid: 0, currency: "INR", status: "created", reference_id: b.reference_id, short_url: `https://rzp.io/i/${id}`, payments: null }); return send(200, bank.links.get(id)); }
+  // Their lists: one page at a time, and only what was made inside the times asked for.
+  const u = new URL(req.url!, "http://x"), list = ({ "/v1/payments": bank.payments, "/v1/payouts": [...bank.payouts.values()], "/v1/settlements": bank.settlements } as Record<string, any[]>)[u.pathname];
+  if (req.method === "GET" && list) { const at = (p: any) => p.created_at ?? Date.now() / 1000, all = list.filter((p) => at(p) >= +u.searchParams.get("from")! && at(p) <= +u.searchParams.get("to")!), skip = +(u.searchParams.get("skip") ?? 0); return send(200, { entity: "collection", items: all.slice(skip, skip + +(u.searchParams.get("count") ?? 10)) }); }
+  if (u.pathname.startsWith("/v1/payments/")) { const p = bank.payments.find((x) => x.id === u.pathname.split("/").at(-1)); return p ? send(200, p) : no(400, "The id provided does not exist"); }
   const one = req.url?.startsWith("/v1/payouts/") ? [...bank.payouts.values()].find((p) => p.id === req.url!.split("/").at(-1)) : bank.links.get(req.url!.split("/").at(-1)!);
   return one ? send(200, one) : no(404, "Not found");
 });
@@ -60,7 +65,7 @@ async function shop(funds = 100_000_00) {
 /** Someone with unlocked cashback. */
 async function rich(paise: number) {
   const s = await shop(), me = await login(), click = new URL((await createClick(s.offerId, me.user)).url).searchParams.get("cashvapas_click")!;
-  await recordOrder(s.brandId, { clickId: click, orderId: `R${n}`, amountPaise: paise * 2 }); await confirmDue();
+  await recordOrder(s.brandId, { clickId: click, orderId: `R${n}`, amountPaise: paise * 2 }); await confirmDue(); await pool.query("update users set created_at = now() - interval '30 days' where id = $1", [me.user.id]);
   return me;
 }
 const withdraw = async (me: Me, amountPaise: number, upi = `p${n}@bank`, key = `key-${n}-${Math.random()}`) => (await me.call("POST", "/v1/payouts", { amountPaise, upi }, { "idempotency-key": key })).json().id as string;
@@ -240,4 +245,17 @@ test("people can take their own data, and nobody else's", async () => {
   const me = await rich(500_00); await withdraw(me, 100_00, "export@bank"); const d = (await me.call("GET", "/v1/account/export")).json();
   expect(d.account.email).toBe(me.user.email); expect(d.orders).toHaveLength(1); expect(d.withdrawals).toMatchObject([{ upi: "export@bank", rupees: 100 }]); expect((await app.inject("/v1/account/export")).statusCode).toBe(401);
   await pool.query("update sessions set confirmed_at = 'epoch' where user_id = $1", [me.user.id]); expect((await me.call("GET", "/v1/account/export")).statusCode).toBe(403);
+});
+test("our books are compared with the bank's every day, and each difference is named", async () => {
+  await pool.query("update payouts set settled_at = now() - interval '40 days' where settled_at is not null"); await pool.query("update topups set paid_at = now() - interval '40 days' where paid_at is not null"); for (const p of bank.payouts.values()) p.created_at = 1;
+  const s = await shop(0), day = "2026-03-10", at = (time: string) => Date.parse(`${day}T${time}+05:30`) / 1000, pay = (id: string, amount: number, more = {}) => bank.payments.push({ id, amount, status: "captured", amount_refunded: 0, created_at: at("12:00:00"), ...more });
+  const credit = (id: string, amount: number, time = "12:01:00") => pool.query("insert into topups (brand_id, user_id, amount_paise, status, paid_at, payment_id) values ($1,$2,$3,'paid',to_timestamp($4),$5)", [s.brandId, s.founder.user.id, amount, at(time), id]);
+  for (let i = 0; i < 130; i++) pay(`pay_f${i}`, 1, { status: "failed" }); // more than one page, and none of them money
+  pay("bm_ok", 500_00); await credit("bm_ok", 500_00); pay("bm_night", 200_00, { created_at: at("00:00:00") - 30 }); await credit("bm_night", 200_00, "00:00:20"); bank.settlements.push({ id: "s1", status: "processed", amount: 480_00, created_at: at("18:00:00") });
+  expect(await matchBank(day)).toEqual([]); expect(await alerts()).not.toContain(`bank:${day}`);
+  pay("bm_lost", 300_00); pay("bm_short", 900_00); await credit("bm_short", 9_000_00); await credit("bm_ghost", 700_00); pay("bm_back", 400_00, { amount_refunded: 400_00 }); await credit("bm_back", 400_00); bank.payouts.set("odd", { id: "pout_odd", amount: 250_00, reference_id: "not-ours", status: "processed", created_at: at("13:00:00") });
+  expect((await matchBank(day)).map((p) => p.id).sort()).toEqual(["bm_back", "bm_ghost", "bm_lost", "bm_short", "pout_odd"]); expect(await alerts()).toContain(`bank:${day}`);
+  expect((await admin.call("GET", "/v1/admin/money")).json().bankDays.find((d: any) => d.day === day)).toMatchObject({ payments: 4, payouts: 1, settledPaise: 480_00, problems: { length: 5 } });
+  // It fills in the days it missed, and a day when they were unreachable is tried again, not called fine.
+  bank.mode = "down"; await expect(matchBankDays()).rejects.toThrow(); expect(await q(pool, "select 1 from bank_days where day > '2026-04-01'")).toEqual([]); bank.mode = "ok"; expect(await matchBankDays()).toBe(7); expect(await matchBankDays()).toBe(0);
 });

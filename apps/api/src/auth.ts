@@ -1,6 +1,6 @@
 import { generateAuthenticationOptions, generateRegistrationOptions, verifyAuthenticationResponse, verifyRegistrationResponse } from "@simplewebauthn/server";
 import type { FastifyReply, FastifyRequest } from "fastify";
-import type { User } from "@cashvapas/shared";
+import { staffCan, type StaffCan, type StaffLevel, type User } from "@cashvapas/shared";
 import { randomInt } from "node:crypto";
 import type { PoolClient } from "pg";
 import { config, isProd } from "./config";
@@ -14,21 +14,26 @@ import { sendWhatsappCode, whatsappReady } from "./whatsapp";
 const SESSION_DAYS = 30, IDLE_DAYS = 14, ADMIN_HOURS = 12, CONFIRM_MINUTES = 10;
 export type Identifier = { email: string } | { phone: string };
 const idOf = (i: Identifier) => ("email" in i ? i.email : i.phone);
-export const toUser = (r: any): User => ({ id: r.id, email: r.email, phone: r.phone, whatsapp: !!r.whatsapp_at, name: r.name, role: r.role, isMember: r.is_member, refCode: r.ref_code });
+/** Worked out on every request, so someone who is taken off the team loses access at once, however they signed in. */
+export const staffLevel = (r: { email: string | null; staff: string | null }): StaffLevel | null => r.email && config.ADMIN_EMAILS.includes(r.email) ? "super" : (r.staff as StaffLevel | null);
+export const toUser = (r: any): User => ({ id: r.id, email: r.email, phone: r.phone, whatsapp: !!r.whatsapp_at, name: r.name, role: staffLevel(r) ? "admin" : "user", staff: staffLevel(r), isMember: r.is_member, refCode: r.ref_code });
 export const phoneLoginOn = whatsappReady || !isProd;
 
 // ---- one-time codes ----
 const codeHash = (id: string, code: string) => keyed(`${id}:${code}`);
-export async function sendCode(to: Identifier, purpose: "login" | "confirm" | "link", userId: string | null = null) {
+export async function sendCode(to: Identifier, purpose: "login" | "confirm" | "link", userId: string | null = null, ip = "") {
   const identifier = idOf(to);
   if ("phone" in to && !phoneLoginOn) throw bad("no_whatsapp", "WhatsApp codes aren’t available right now. Use your email.");
   const code = String(randomInt(0, 1_000_000)).padStart(6, "0");
   const id = await tx(async (c) => {
     // Counted in the database, so the limit holds across servers and restarts.
     await c.query("select pg_advisory_xact_lock(hashtextextended($1, 7))", [identifier]);
-    const [n] = await q(c, `select count(*) as day, count(*) filter (where created_at > now() - interval '10 minutes') as recent from auth_challenges where identifier = $1 and created_at > now() - interval '1 day'`, [identifier]);
-    if (n.recent >= 5 || n.day >= 20) throw new HttpError(429, "slow_down", n.day >= 20 ? "You’ve asked for a lot of codes today. Try again tomorrow, or sign in another way." : "Too many codes. Wait ten minutes and try again.");
-    const [r] = await q(c, `insert into auth_challenges (purpose, identifier, user_id, secret, expires_at) values ($1,$2,$3,'', now() + interval '10 minutes') returning id`, [purpose, identifier, userId]);
+    const from = keyed(`from:${ip}`);
+    // Each sender has their own allowance, so a stranger can't use up yours. The higher limits stop someone filling an inbox from many places.
+    const [n] = await q(c, `select count(*) as "all", count(*) filter (where asked_from = $2) as day, count(*) filter (where created_at > now() - interval '10 minutes') as burst, count(*) filter (where asked_from = $2 and created_at > now() - interval '10 minutes') as recent
+      from auth_challenges where identifier = $1 and created_at > now() - interval '1 day'`, [identifier, from]);
+    if (n.recent >= 5 || n.day >= 20 || n.burst >= 15 || n.all >= 60) throw new HttpError(429, "slow_down", n.day >= 20 || n.all >= 60 ? "You’ve asked for a lot of codes today. Try again tomorrow, or sign in another way." : "Too many codes. Wait ten minutes and try again.");
+    const [r] = await q(c, `insert into auth_challenges (purpose, identifier, user_id, secret, expires_at, asked_from) values ($1,$2,$3,'', now() + interval '10 minutes', $4) returning id`, [purpose, identifier, userId, from]);
     await c.query("update auth_challenges set secret = $2 where id = $1", [r.id, codeHash(r.id, code)]);
     return r.id as string;
   });
@@ -62,7 +67,7 @@ async function openSession(c: PoolClient, req: FastifyRequest, u: any, passkey: 
   const t = token(), label = deviceLabel(req);
   const [before] = await q(c, "select 1 from sessions where user_id = $1 limit 1", [u.id]);
   const [s] = await q(c, `insert into sessions (token_hash, user_id, expires_at, label, confirmed_at, passkey) values ($1,$2, now() + make_interval(hours => $3), $4, now(), $5) returning id`,
-    [sha256(t), u.id, u.role === "admin" ? ADMIN_HOURS : SESSION_DAYS * 24, label, passkey]);
+    [sha256(t), u.id, staffLevel(u) ? ADMIN_HOURS : SESSION_DAYS * 24, label, passkey]);
   if (before) await emit(c, "security.login", s.id, u.id, { device: label });
   return { user: toUser(u), token: t };
 }
@@ -80,9 +85,18 @@ export async function signInAs(req: FastifyRequest, who: Identifier, whatsapp = 
     return openSession(c, req, u, false);
   });
 }
+/** The account behind an email, made now if there isn't one. Only someone who can read that inbox can ever sign in to it. */
+export async function accountFor(c: PoolClient, email: string): Promise<string> {
+  const is = await fromEmail(c, email);
+  await c.query("insert into users (email, name, role, is_member, ref_code, campus_id) values ($1,$2,$3,$4,$5,$6) on conflict (email) do nothing", [email, email.split("@")[0], is.role, is.isMember, token(6), is.campusId]);
+  const [u] = await q(c, "select id, blocked_at from users where email = $1", [email]);
+  if (u.blocked_at) throw conflict("blocked", "That account is blocked. Unblock it under People first.");
+  return u.id;
+}
 // The prefix stops subdomains from planting a cookie. Browsers share cookies between ports, so on one computer
-// the admin app needs its own name, or signing in to it would sign you out of the shop.
-const cookieName = (req: FastifyRequest) => isProd ? "__Host-sid" : config.AUTO_LOGIN && req.headers["x-forwarded-host"] === new URL(config.ADMIN_ORIGIN).host ? "admin_sid" : "sid";
+// each app needs its own name, or signing in to one would sign you out of another.
+const OWN_COOKIE: Record<string, string> = { [new URL(config.ADMIN_ORIGIN).host]: "admin_sid", [new URL(config.BUSINESS_ORIGIN).host]: "business_sid" };
+const cookieName = (req: FastifyRequest) => isProd ? "__Host-sid" : (config.AUTO_LOGIN && OWN_COOKIE[String(req.headers["x-forwarded-host"])]) || "sid";
 const cookie = { path: "/", httpOnly: true, sameSite: "lax", secure: isProd } as const;
 export const setSession = (r: FastifyReply, t: string) => r.setCookie(cookieName(r.request), t, { ...cookie, maxAge: SESSION_DAYS * 86400 });
 export const clearSession = (r: FastifyReply) => r.clearCookie(cookieName(r.request), cookie);
@@ -96,9 +110,10 @@ export function currentSession(req: FastifyRequest): Promise<Session | null> {
   if (!t) return Promise.resolve(null);
   let s = seen.get(req);
   if (!s) seen.set(req, s = (async () => {
-    const [r] = await q(pool, `select u.*, s.id sid, s.passkey, s.confirmed_at > now() - make_interval(mins => $2) as confirmed, s.seen_at < now() - interval '1 hour' as stale
-      from sessions s join users u on u.id = s.user_id where s.token_hash = $1 and u.blocked_at is null and s.expires_at > now() and s.seen_at > now() - make_interval(days => $3)`, [sha256(t), CONFIRM_MINUTES, IDLE_DAYS]);
-    if (!r) return null;
+    const [r] = await q(pool, `select u.*, s.id sid, s.passkey, s.confirmed_at > now() - make_interval(mins => $2) as confirmed, s.seen_at < now() - interval '1 hour' as stale, s.created_at < now() - make_interval(hours => $4) as old
+      from sessions s join users u on u.id = s.user_id where s.token_hash = $1 and u.blocked_at is null and s.expires_at > now() and s.seen_at > now() - make_interval(days => $3)`, [sha256(t), CONFIRM_MINUTES, IDLE_DAYS, ADMIN_HOURS]);
+    // A session from before they joined the team can be a month long. Team ones never are.
+    if (!r || (r.old && staffLevel(r))) return null;
     if (r.stale) await pool.query("update sessions set seen_at = now() where id = $1", [r.sid]);
     return { id: r.sid, user: toUser(r), confirmed: r.confirmed, passkey: r.passkey };
   })());
@@ -118,31 +133,33 @@ export async function requireConfirmed(req: FastifyRequest): Promise<Session> {
   return s;
 }
 const hasPasskey = async (userId: string) => !!(await q(pool, "select 1 from passkeys where user_id = $1 limit 1", [userId])).length;
-export async function requireAdmin(req: FastifyRequest): Promise<User> {
-  const s = await requireSession(req);
-  if (s.user.role !== "admin") throw new HttpError(403, "forbidden", "This page is for the Cashvapas team.");
+/** Every admin route names what it needs. "any" is for what the whole team sees. */
+export async function requireStaff(req: FastifyRequest, can: StaffCan | "any"): Promise<User & { staff: StaffLevel }> {
+  const s = await requireSession(req), level = s.user.staff;
+  if (!level) throw new HttpError(403, "forbidden", "This page is for the Cashvapas team.");
   if (!s.passkey) {
     if (await hasPasskey(s.user.id)) throw new HttpError(403, "passkey_required", "Admins sign in with a passkey. Sign out, then use yours.");
     if (isProd) throw new HttpError(403, "passkey_required", "Admins need a passkey. Add one to continue.");
   }
-  return s.user;
+  if (can !== "any" && !staffCan(level, can)) throw new HttpError(403, "role", "Your role on the team doesn’t include this. Ask a super admin.");
+  return { ...s.user, staff: level };
 }
 /** For admin actions that move money or lock someone out. */
-export async function requireAdminConfirmed(req: FastifyRequest): Promise<User> { await requireAdmin(req); return (await requireConfirmed(req)).user; }
+export async function requireStaffConfirmed(req: FastifyRequest, can: StaffCan): Promise<User> { const u = await requireStaff(req, can); await requireConfirmed(req); return u; }
 /** Some stores don't allow their links in a mobile app. */
 export const fromApp = (req: FastifyRequest) => req.headers["x-client"] === "mobile";
 /** Cookie sessions only accept writes that come from our own site. */
 export function checkOrigin(req: FastifyRequest) {
   if (["GET", "HEAD", "OPTIONS"].includes(req.method) || bearer(req) || !req.cookies[cookieName(req)]) return;
-  // Admin actions only count from the admin app, so a flaw in the public site can't reach them.
-  const fromAdmin = req.headers.origin === config.ADMIN_ORIGIN;
-  if (!fromAdmin && (req.headers.origin !== config.WEB_ORIGIN || req.url.startsWith("/v1/admin"))) throw new HttpError(403, "bad_origin", "Request blocked.");
+  // Admin actions only count from the admin app, so a flaw in a public app can't reach them.
+  const from = req.headers.origin, fromPublic = from === config.WEB_ORIGIN || from === config.BUSINESS_ORIGIN;
+  if (from !== config.ADMIN_ORIGIN && (!fromPublic || req.url.startsWith("/v1/admin"))) throw new HttpError(403, "bad_origin", "Request blocked.");
 }
 
 // ---- confirming and linking ----
-export async function sendConfirmCode(s: Session) {
+export async function sendConfirmCode(s: Session, ip = "") {
   const u = s.user, to: Identifier = u.email && !(u.phone && whatsappReady) ? { email: u.email } : u.phone && phoneLoginOn ? { phone: u.phone } : { email: u.email! };
-  const r = await sendCode(to, "confirm", u.id);
+  const r = await sendCode(to, "confirm", u.id, ip);
   return { ...r, sentTo: "phone" in to ? `WhatsApp number ending ${to.phone.slice(-4)}` : to.email };
 }
 export async function confirmWithCode(s: Session, challengeId: string, code: string) {
@@ -165,7 +182,7 @@ export async function link(s: Session, challengeId: string, code: string, whatsa
 }
 
 // ---- passkeys ----
-const rpID = new URL(config.WEB_ORIGIN).hostname;
+const rpID = new URL(config.WEB_ORIGIN).hostname, ORIGINS = [config.WEB_ORIGIN, config.BUSINESS_ORIGIN, config.ADMIN_ORIGIN];
 async function saveChallenge(purpose: "passkey_login" | "passkey_add", challenge: string, userId: string | null) {
   return (await q(pool, "insert into auth_challenges (purpose, user_id, secret, expires_at) values ($1,$2,$3, now() + interval '5 minutes') returning id", [purpose, userId, Buffer.from(challenge)]))[0].id as string;
 }
@@ -188,7 +205,7 @@ export async function passkeyAddOptions(s: Session) {
 export async function addPasskey(req: FastifyRequest, s: Session, challengeId: string, response: any) {
   await checkPasskeyChange(s);
   const expectedChallenge = await takeChallenge(challengeId, "passkey_add", s.user.id);
-  const v = await verifyRegistrationResponse({ response, expectedChallenge, expectedOrigin: [config.WEB_ORIGIN, config.ADMIN_ORIGIN], expectedRPID: rpID, requireUserVerification: true }).catch(() => null);
+  const v = await verifyRegistrationResponse({ response, expectedChallenge, expectedOrigin: ORIGINS, expectedRPID: rpID, requireUserVerification: true }).catch(() => null);
   if (!v?.verified || !v.registrationInfo) throw refused();
   const k = v.registrationInfo.credential, name = deviceLabel(req);
   await tx(async (c) => {
@@ -210,9 +227,9 @@ export async function passkeyLoginOptions() {
 /** Signs in, or confirms the current session when one is given. */
 export async function usePasskey(req: FastifyRequest, challengeId: string, response: any, confirming: Session | null) {
   const expectedChallenge = await takeChallenge(challengeId, "passkey_login", null);
-  const [k] = await q(pool, "select k.*, u.role from passkeys k join users u on u.id = k.user_id where k.id = $1", [String(response?.id)]);
+  const [k] = await q(pool, "select * from passkeys where id = $1", [String(response?.id)]);
   if (!k || (confirming && confirming.user.id !== k.user_id)) throw refused();
-  const v = await verifyAuthenticationResponse({ response, expectedChallenge, expectedOrigin: [config.WEB_ORIGIN, config.ADMIN_ORIGIN], expectedRPID: rpID, requireUserVerification: true,
+  const v = await verifyAuthenticationResponse({ response, expectedChallenge, expectedOrigin: ORIGINS, expectedRPID: rpID, requireUserVerification: true,
     credential: { id: k.id, publicKey: new Uint8Array(k.public_key), counter: k.counter, transports: k.transports } }).catch(() => null);
   if (!v?.verified) throw refused();
   return tx(async (c) => {

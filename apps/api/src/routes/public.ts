@@ -6,13 +6,15 @@ import { pool, q } from "../db";
 import { brandCard } from "../cards";
 import { cached } from "../feed-cache";
 import { listDrops } from "../drops";
-import { OFFER_IS_OPEN } from "../rewards";
+import { productsOf } from "./products";
+import { checksOf } from "./profile";
+import { capFor, OFFER_IS_OPEN } from "../rewards";
 import { bad, notFound } from "../errors";
+import { categoryId } from "../fields";
 
-export const categoryId = z.enum(CATEGORIES.map((c) => c.id) as [string, ...string[]]);
 const LIVE = OFFER_IS_OPEN;
 const FROM = `from offers o join brands b on b.id = o.brand_id left join accounts a on a.kind = 'brand_funds' and a.owner_id = b.id`;
-const COLS = `o.*, b.slug, b.name, b.tagline, b.category, b.palette, b.photos, b.customers, b.rating_sum, b.rating_count, b.kind, b.reward`;
+const COLS = `o.*, ${capFor()} order_cap_paise, b.slug, b.name, b.tagline, b.category, b.palette, b.photos, b.customers, b.rating_sum, b.rating_count, b.kind, b.reward`;
 const toOffer = (r: any): Offer => ({
   id: r.id, title: r.title, details: r.details, publicBps: r.public_bps, memberBps: r.member_bps, sharerBps: r.sharer_bps,
   orderCapPaise: r.order_cap_paise, holdDays: r.hold_days, endsAt: r.ends_at, coupon: r.coupon,
@@ -66,11 +68,11 @@ export async function publicRoutes(app: FastifyInstance) {
     const [b] = await q(pool, "select b.*, (select name from campuses where id = b.campus_id) campus from brands b where slug = $1 and status = 'approved'", [slug]);
     if (!b) throw notFound("We couldn't find that startup.");
     if (!b.in_app && fromApp(req)) throw notFound(`${b.name} doesn’t allow its links in apps. Open it from our website.`);
-    const [offers, reviews] = await Promise.all([
+    const [products, checks, offers, reviews] = await Promise.all([productsOf(b.id), b.kind === "startup" ? checksOf(b.id) : [],
       q(pool, `select ${COLS} ${FROM} where ${LIVE} and b.id = $1 order by o.member_bps desc`, [b.id]),
       q(pool, `select r.id, r.rating, r.body, r.reply, r.created_at "createdAt", c.number from reviews r join customers c on c.brand_id = r.brand_id and c.user_id = r.user_id where r.brand_id = $1 and not r.hidden order by r.created_at desc limit 20`, [b.id])]);
     reply.header("cache-control", "public, max-age=15, stale-while-revalidate=60").header("vary", "x-client");
-    return { brand: { id: b.id, ...brandCard(b), story: b.story, websiteUrl: b.website_url, photos: b.photos, traction: b.show_traction, campus: b.campus }, offers: offers.map(toOffer), reviews };
+    return { brand: { id: b.id, ...brandCard(b), story: b.story, websiteUrl: b.website_url, photos: b.photos, traction: b.show_traction, campus: b.campus }, offers: offers.map(toOffer), reviews, products, checks: checks as any };
   });
   // The page a founder can hand to an investor. Every number comes from orders we handled, not from the founder.
   app.get("/v1/brands/:slug/traction", async (req, reply): Promise<Traction> => {
@@ -88,14 +90,15 @@ export async function publicRoutes(app: FastifyInstance) {
     return reply.header("cache-control", "public, max-age=31536000, immutable").header("cross-origin-resource-policy", "cross-origin").type("image/webp").send(i.data);
   });
 }
+/** Only orders whose return window has passed: an order that can still be sent back could be made just for this page, and the startup has paid our fee on every one that counts. Two orders on one day aren't a repeat buyer. */
 export async function traction(brandId: string): Promise<Omit<Traction, "brand">> {
   const [[t], months] = await Promise.all([
     q(pool, `select count(*) orders, coalesce(sum(amount_paise - refunded_paise),0)::bigint "salesPaise", count(distinct user_id) buyers, min(created_at) since,
-        count(*) filter (where source not in ('manual','missing')) automatic,
-        (select count(*) from (select 1 from conversions where brand_id = $1 and status <> 'reversed' and user_id is not null group by user_id having count(*) > 1) x) repeat
-      from conversions where brand_id = $1 and status <> 'reversed'`, [brandId]),
-    q(pool, `select to_char(m, 'YYYY-MM') "month", (select count(*) from conversions v where v.brand_id = $1 and v.status <> 'reversed' and date_trunc('month', v.created_at at time zone 'Asia/Kolkata') = m) orders,
-        (select count(*) from customers c where c.brand_id = $1 and date_trunc('month', c.created_at at time zone 'Asia/Kolkata') = m) "newCustomers"
+        count(*) filter (where source not in ('manual','missing','place')) automatic, (select count(*) from conversions where brand_id = $1 and status = 'pending') waiting,
+        (select count(*) from (select 1 from conversions where brand_id = $1 and status = 'confirmed' and user_id is not null group by user_id having count(distinct (created_at at time zone 'Asia/Kolkata')::date) > 1) x) repeat
+      from conversions where brand_id = $1 and status = 'confirmed'`, [brandId]),
+    q(pool, `select to_char(m, 'YYYY-MM') "month", (select count(*) from conversions v where v.brand_id = $1 and v.status = 'confirmed' and date_trunc('month', v.created_at at time zone 'Asia/Kolkata') = m) orders,
+        (select count(*) from (select min(created_at) first from conversions where brand_id = $1 and status = 'confirmed' and user_id is not null group by user_id) c where date_trunc('month', c.first at time zone 'Asia/Kolkata') = m) "newCustomers"
       from generate_series(date_trunc('month', now() at time zone 'Asia/Kolkata') - interval '5 months', date_trunc('month', now() at time zone 'Asia/Kolkata'), interval '1 month') m order by m`, [brandId])]);
-  return { orders: t.orders, salesPaise: t.salesPaise, buyers: t.buyers, repeatBuyers: t.repeat, since: t.since, automatic: t.automatic, months };
+  return { orders: t.orders, salesPaise: t.salesPaise, buyers: t.buyers, repeatBuyers: t.repeat, since: t.since, automatic: t.automatic, waiting: t.waiting, months };
 }

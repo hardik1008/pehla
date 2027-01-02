@@ -28,6 +28,8 @@ const LATE = [
   ["payouts.slow", "Withdrawals are taking too long to arrive", "select count(*) n from payouts where status = 'requested' and stage = 'sent' and first_sent_at < now() - interval '4 days'", "The payment company normally finishes within three working days. Ask it about these."],
   ["messages.dead", "Messages aren’t being delivered", "select count(*) n from deliveries d join events e on e.id = d.event_id where d.status = 'dead' and e.created_at > now() - interval '1 day' having count(*) >= 10", "Check the email and WhatsApp settings."],
   ["backup", "Backups have stopped", "select count(*) n from heartbeats where name = 'backup' and at < now() - interval '26 hours'", "The last good backup is more than a day old."],
+  ["offsite", "Backups aren’t reaching the other place", "select count(*) n from heartbeats where name = 'offsite' and at < now() - interval '26 hours'", "Look at: docker compose logs offsite"],
+  ["restore", "A practice restore is overdue or failing", "select count(*) n from heartbeats where name = 'restore' and at < now() - interval '35 days'", "Look at: docker compose logs backup"],
 ] as const;
 /** Checks the things that go wrong quietly. */
 export async function selfCheck() {

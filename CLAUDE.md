@@ -7,8 +7,10 @@
 - Never edit an applied migration. Add the next numbered file.
 - Validate input with zod at the route. Throw `HttpError` with a message a shopper could act on.
 - Endpoints go in `packages/shared/src/client.ts` so web and mobile stay in step.
+- In-person orders change only in `apps/api/src/place-orders.ts`, and each change adds a line with `note()`. A scan, a typed amount or a payment reference never creates cashback. Screens never call an order paid on the customer's word.
 - New ways to connect a store are one adapter in `apps/api/src/connect/adapters.ts`, with tests for a bad signature, a repeat and a return.
-- Admin pages go in `apps/admin`. The shop must never serve or forward them.
+- Founder pages go in `apps/business` and shopper pages in `apps/web`. Admin pages go in `apps/admin`; neither of the other two may serve or forward them.
+- Every admin route names a permission with `requireStaff` (roles are in `packages/shared/src/access.ts`). Founder routes use `myBrand`, which refuses employees; only sales routes use `mySales`. `apps/api/test/access.test.ts` must list each new admin route.
 - Actions on money, people or credentials go through `useConfirm`, and team actions write to `audit_log`.
 - Interface copy is plain and in sentence case. Colours and artwork come from `label.ts` and `packages/web-ui/src/base.css`.
 - Before finishing: `pnpm typecheck && pnpm test`, then the `e2e` tests for what you changed, and look at the screenshots.

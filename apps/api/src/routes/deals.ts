@@ -1,14 +1,14 @@
 import type { FastifyInstance } from "fastify";
 import { isAmazon, type AdminDeals, type Deal, type Visit } from "@cashvapas/shared";
 import { z } from "zod";
-import { currentUser, fromApp, requireAdmin } from "../auth";
+import { currentUser, fromApp, requireStaff } from "../auth";
 import { deepLinks } from "../connect/adapters";
 import { pool, q, tx } from "../db";
 import { parsePost } from "../deal-parser";
 import { bad, conflict, notFound } from "../errors";
+import { link, perPerson } from "../fields";
 import { createClick, OFFER_IS_OPEN } from "../rewards";
 import { botState, setChannel, telegramOn } from "../telegram";
-import { perPerson } from "./user";
 const Id = z.object({ id: z.uuid() });
 const money = z.number().int().positive().max(1e10).nullable();
 // The same shop here, if there is one. A big store that takes product links counts the deal itself. For others, only its own page counts the visit.
@@ -38,21 +38,21 @@ export async function dealRoutes(app: FastifyInstance) {
     return createClick(d.offer_id, await currentUser(req), undefined, { landing: d.url, app });
   });
   app.get("/v1/admin/deals", async (req): Promise<AdminDeals> => {
-    await requireAdmin(req);
+    await requireStaff(req, "deals");
     const [s, channels, deals] = await Promise.all([botState(),
       q(pool, `select c.id, c.title, c.username, c.status, c.last_post_at "lastPostAt", (select count(*) from deals d where d.channel_id = c.id and d.status = 'live' and d.ends_at > now()) live from deal_channels c order by (c.status = 'waiting') desc, c.created_at desc limit 100`),
       q(pool, `select ${COLS}, d.body, d.link, d.status, d.rev, d.edited_at is not null edited from deals d left join deal_channels c on c.id = d.channel_id ${STORE} where d.status = 'review' or (d.status = 'live' and d.ends_at > now()) order by (d.status = 'review') desc, d.posted_at desc limit 200`)]);
     return { bot: { on: telegramOn, username: s.bot ?? null }, channels, deals };
   });
   app.post("/v1/admin/deal-channels/:id", async (req) => {
-    const admin = await requireAdmin(req), { id } = Id.parse(req.params), { on } = z.object({ on: z.boolean() }).parse(req.body);
+    const admin = await requireStaff(req, "deals"), { id } = Id.parse(req.params), { on } = z.object({ on: z.boolean() }).parse(req.body);
     const ok = await setChannel(id, on ? "on" : "off", (c) => c.query("insert into audit_log (actor_id, action, target) values ($1,$2,$3)", [admin.id, on ? "channel.on" : "channel.off", id]));
     if (!ok) throw conflict("gone", "The bot is no longer in this channel. Ask its owner to add it again.");
     return { ok: true };
   });
   /** For a channel the bot can't join: someone on the team pastes the post. */
   app.post("/v1/admin/deals", async (req): Promise<{ id: string }> => {
-    const admin = await requireAdmin(req), { text } = z.object({ text: z.string().trim().min(10, "Paste the whole post.").max(4000) }).parse(req.body), d = parsePost({ text });
+    const admin = await requireStaff(req, "deals"), { text } = z.object({ text: z.string().trim().min(10, "Paste the whole post.").max(4000) }).parse(req.body), d = parsePost({ text });
     if (!d) throw bad("text", "There’s no shop link in that post. Copy the whole message, with its link.");
     return tx(async (c) => {
       const [r] = await q(c, "insert into deals (body, source_url, title, url, host, price_paise, was_paise, code) values ($1,$2,$3,$2,$4,$5,$6,$7) returning id", [d.body, d.url, d.title, d.host, d.pricePaise, d.wasPaise, d.code]);
@@ -61,7 +61,7 @@ export async function dealRoutes(app: FastifyInstance) {
     });
   });
   app.post("/v1/admin/deals/:id/publish", async (req) => {
-    const admin = await requireAdmin(req), { id } = Id.parse(req.params);
+    const admin = await requireStaff(req, "deals"), { id } = Id.parse(req.params);
     const b = z.object({ rev: z.number().int().positive().max(1e9), title: z.string().trim().min(3, "Give the deal a name.").max(120), url: z.url({ protocol: /^https$/, error: "Use a link that starts with https://" }).max(2000),
       pricePaise: money, wasPaise: money, code: z.string().trim().max(30).nullable(), days: z.number().int().min(1).max(30) }).parse(req.body);
     if (b.wasPaise && (!b.pricePaise || b.wasPaise <= b.pricePaise)) throw bad("wasPaise", "The old price has to be more than the price now.");
@@ -80,7 +80,7 @@ export async function dealRoutes(app: FastifyInstance) {
     return { ok: true };
   });
   app.post("/v1/admin/deals/:id/remove", async (req) => {
-    const admin = await requireAdmin(req), { id } = Id.parse(req.params);
+    const admin = await requireStaff(req, "deals"), { id } = Id.parse(req.params);
     await tx(async (c) => {
       const [d] = await q(c, "update deals d set status = case d.status when 'review' then 'rejected' else 'ended' end where id = $1 and status in ('review','live') returning status", [id]);
       if (!d) throw notFound("That deal is already gone.");

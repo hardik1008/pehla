@@ -5,23 +5,22 @@ import { currentUser, fromApp, requireConfirmed, requireUser, sessionToken } fro
 import { config } from "../config";
 import { sha256 } from "../crypto";
 import { pool, q, tx } from "../db";
-import { emit } from "../events";
+import { emit, topicOf } from "../events";
 import { isPushEndpoint, testKey } from "../push";
 import { claimDrop } from "../drops";
 import { notFound } from "../errors";
+import { perPerson, upiId } from "../fields";
 import { balance } from "../ledger";
 import { CAN_DISPUTE, disputeOrder } from "../missing";
+import { productLink } from "./products";
 import { createClick, giftCode, requestGift, requestPayout } from "../rewards";
 
 const uuid = z.uuid("That link isn't valid.");
 const ref = z.string().max(20).optional();
-// Limits follow the person, not the address: a campus shares one.
-const person = (r: any) => { const t = sessionToken(r); return t ? `s:${sha256(t).toString("base64url")}` : `ip:${r.ip}`; };
-export const perPerson = (max: number) => ({ config: { rateLimit: { max, timeWindow: "1 minute", keyGenerator: person } } });
 export async function userRoutes(app: FastifyInstance) {
   app.post("/v1/clicks", perPerson(60), async (req) => {
-    const b = z.object({ offerId: uuid, ref }).parse(req.body);
-    return createClick(b.offerId, await currentUser(req), b.ref, { app: fromApp(req) });
+    const b = z.object({ offerId: uuid, ref, productId: uuid.optional() }).parse(req.body);
+    return createClick(b.offerId, await currentUser(req), b.ref, { app: fromApp(req), landing: b.productId && (await productLink(b.productId, b.offerId)) });
   });
 
   const Id = z.object({ id: uuid });
@@ -46,9 +45,9 @@ export async function userRoutes(app: FastifyInstance) {
   app.get("/v1/notifications", async (req): Promise<Notifications> => {
     const u = await requireUser(req);
     const [items, [n]] = await Promise.all([
-      q(pool, `select event_id::text id, title, body, href, read_at is null as unread, created_at "createdAt" from notifications where user_id = $1 order by created_at desc, event_id desc limit 50`, [u.id]),
+      q(pool, `select event_id::text id, title, body, href, read_at is null as unread, created_at "createdAt", (select type from events e where e.id = event_id) as topic from notifications where user_id = $1 order by created_at desc, event_id desc limit 50`, [u.id]),
       q(pool, "select count(*) n from notifications where user_id = $1 and read_at is null", [u.id])]);
-    return { items, unread: n.n };
+    return { items: items.map((i) => ({ ...i, topic: topicOf(i.topic) })), unread: n.n };
   });
   app.post("/v1/notifications/read", async (req) => {
     const u = await requireUser(req);
@@ -97,13 +96,13 @@ export async function userRoutes(app: FastifyInstance) {
       q(pool, `select id, shop, amount_paise as "amountPaise", status, created_at as "createdAt" from gift_cards where user_id = $1 order by created_at desc limit 20`, [u.id]),
       q(pool, `select v.id, b.name as "brandName", b.slug as "brandSlug", v.amount_paise as "amountPaise", v.status, v.confirm_at as "confirmAt", v.created_at as "createdAt", k.created_at as "clickedAt", v.refunded_paise as "refundedPaise", v.external_id as "orderRef", v.reward, b.kind = 'partner' as "partner",
           case when v.user_id = $1 then v.cashback_paise else v.sharer_paise end as "rewardPaise", case when v.user_id = $1 then 'buyer' else 'sharer' end as role,
-          v.user_id = $1 and (${CAN_DISPUTE}) as "canDispute", exists (select 1 from missing_orders m where m.conversion_id = v.id and m.status = 'escalated') as checking
-        from conversions v join brands b on b.id = v.brand_id join clicks k on k.id = v.click_id where v.user_id = $1 or v.sharer_id = $1 order by v.created_at desc limit 50`, [u.id]),
+          v.user_id = $1 and (${CAN_DISPUTE}) as "canDispute", exists (select 1 from missing_orders m where m.conversion_id = v.id and m.status = 'escalated') as checking, v.status = 'pending' and v.confirm_at <= now() - interval '2 minutes' as late, b.status = 'suspended' as held, case when v.user_id = $1 then p.id end as "placeOrderId"
+        from conversions v left join orders p on p.click_id = v.click_id join brands b on b.id = v.brand_id join clicks k on k.id = v.click_id where v.user_id = $1 or v.sharer_id = $1 order by v.created_at desc limit 50`, [u.id]),
       q(pool, `select id, amount_paise as "amountPaise", upi, status, created_at as "createdAt" from payouts where user_id = $1 order by created_at desc limit 20`, [u.id]),
       q(pool, `select (select coalesce(sum(cashback_paise),0) from conversions where user_id = $1 and status = 'confirmed' and reward = 'cash')::bigint + (select coalesce(sum(sharer_paise),0) from conversions where sharer_id = $1 and status = 'confirmed')::bigint as n`, [u.id]),
     ]);
     // A friend's order amount is their business, not the sharer's.
-    for (const v of conversions) if (v.role === "sharer") { v.amountPaise = 0; v.refundedPaise = 0; v.orderRef = ""; v.checking = false; }
+    for (const v of conversions) if (v.role === "sharer") { v.held = false; v.amountPaise = 0; v.refundedPaise = 0; v.orderRef = ""; v.checking = false; }
     return { pendingPaise, availablePaise, earnedPaise: e.n, minPayoutPaise: config.minPayoutPaise, conversions, payouts, points: { pendingPaise: pointsPending, availablePaise: pointsReady, gifts } };
   });
   app.post("/v1/orders/:id/dispute", perPerson(10), async (req) => {
@@ -126,7 +125,7 @@ export async function userRoutes(app: FastifyInstance) {
   app.post("/v1/payouts", perPerson(10), async (req) => {
     const { user: u } = await requireConfirmed(req);
     const key = z.string({ error: "Missing idempotency key." }).min(8).max(100).parse(req.headers["idempotency-key"]);
-    const b = z.object({ amountPaise: z.number().int().positive().max(1e9), upi: z.string().trim().regex(/^[\w.-]{2,60}@[a-zA-Z]{2,30}$/, "Enter a UPI ID like name@bank.").toLowerCase() }).parse(req.body);
+    const b = z.object({ amountPaise: z.number().int().positive().max(1e9), upi: upiId }).parse(req.body);
     return requestPayout(u.id, key, b.amountPaise, b.upi);
   });
 }

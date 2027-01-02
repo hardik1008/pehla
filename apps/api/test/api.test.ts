@@ -368,9 +368,11 @@ test("a code dies after five wrong guesses, works once, and only for whoever ask
   const both = await Promise.all([1, 2].map(() => post("/v1/auth/verify", { challengeId: mine.challengeId, code: mine.devCode })));
   expect(both.map((r) => r.statusCode).sort()).toEqual([200, 400]);
 });
-test("one inbox gets at most five codes in ten minutes", async () => {
-  const rs = await Promise.all(Array.from({ length: 12 }, (_, i) => post("/v1/auth/code", { email: "flood@mail.example" }, `9.8.7.${i}`)));
-  expect(rs.filter((r) => r.statusCode === 200)).toHaveLength(5);
+test("one sender gets five codes in ten minutes, and can't use up someone else's", async () => {
+  const ask = (email: string, from: string, n: number) => Promise.all(Array.from({ length: n }, () => post("/v1/auth/code", { email }, from))).then((rs) => rs.filter((r) => r.statusCode === 200).length);
+  expect(await ask("flood@mail.example", "9.8.7.1", 12)).toBe(5); expect(await ask("flood@mail.example", "9.8.7.2", 1)).toBe(1);
+  // From many places at once, one inbox still isn't flooded.
+  const many = await Promise.all(Array.from({ length: 30 }, (_, i) => ask("flood2@mail.example", `9.8.6.${i}`, 1))); expect(many.reduce((a, b) => a + b)).toBe(15);
 });
 test("signing up with a phone number, then adding a campus email", async () => {
   const me = await loginAs({ phone: "98765 43210" }, "9.1.1.1", { whatsapp: true });
@@ -418,23 +420,32 @@ test("cookies refuse writes from other sites, or from nowhere", async () => {
   expect((await out({ origin: "http://localhost:3000" })).statusCode).toBe(200);
 });
 test("auto sign-in opens each app as its own person, side by side, and only for our own pages", async () => {
-  const shop = "http://localhost:3000", desk = "http://localhost:3001";
+  const shop = "http://localhost:3000", desk = "http://localhost:3001", biz = "http://localhost:3002";
   const enter = (headers: object) => app.inject({ method: "POST", url: "/dev/login", payload: {}, headers: headers as any });
-  const a = await enter({ origin: shop, "x-forwarded-host": "localhost:3000" }), b = await enter({ origin: desk, "x-forwarded-host": "localhost:3001" });
+  const a = await enter({ origin: shop, "x-forwarded-host": "localhost:3000" }), b = await enter({ origin: desk, "x-forwarded-host": "localhost:3001" }), c = await enter({ origin: biz, "x-forwarded-host": "localhost:3002" });
+  expect(c.json().user).toMatchObject({ role: "user" });
   expect(a.json().user).toMatchObject({ email: "student@campus.example", role: "user" });
   expect(b.json().user).toMatchObject({ email: "admin@campus.example", role: "admin" });
-  // One browser holds both cookies, and each app sees only its own.
-  const cookies = Object.fromEntries([...a.cookies, ...b.cookies].map((c) => [c.name, c.value])), as = (host: string, url: string) => app.inject({ url, cookies, headers: { "x-forwarded-host": host } });
+  // One browser holds every cookie, and each app sees only its own.
+  const cookies = Object.fromEntries([...a.cookies, ...b.cookies, ...c.cookies].map((c) => [c.name, c.value])), as = (host: string, url: string) => app.inject({ url, cookies, headers: { "x-forwarded-host": host } });
   expect((await as("localhost:3000", "/v1/me")).json()).toMatchObject({ autoLogin: true, user: { email: "student@campus.example" } });
   expect((await as("localhost:3001", "/v1/me")).json().user.email).toBe("admin@campus.example");
   expect((await as("localhost:3001", "/v1/admin/queue")).statusCode).toBe(200);
-  expect((await as("localhost:3000", "/v1/admin/queue")).statusCode).toBe(403);
+  expect((await as("localhost:3000", "/v1/admin/queue")).statusCode).toBe(403); expect((await as("localhost:3002", "/v1/admin/queue")).statusCode).toBe(403);
+  expect(new Set([...a.cookies, ...b.cookies, ...c.cookies].map((x) => x.name)).size).toBe(3);
   for (const h of [{}, { origin: "https://evil.example" }, { origin: "http://192.168.1.5:3001" }]) expect((await enter(h)).statusCode).toBe(403);
 });
 test("the server won't start with auto sign-in in production or on a public address", async () => {
   const start = async (env: Record<string, string>) => { vi.resetModules(); for (const [k, v] of Object.entries(env)) vi.stubEnv(k, v); try { return await import("../src/config"); } finally { vi.unstubAllEnvs(); vi.resetModules(); } };
   await expect(start({ NODE_ENV: "production", APP_KEY: Buffer.alloc(32, 1).toString("base64"), SMTP_URL: "smtp://localhost" })).rejects.toThrow("AUTO_LOGIN");
-  await expect(start({ NODE_ENV: "development", WEB_ORIGIN: "https://cashvapas.example", ADMIN_ORIGIN: "https://admin.cashvapas.example" })).rejects.toThrow("AUTO_LOGIN");
+  await expect(start({ NODE_ENV: "development", WEB_ORIGIN: "https://cashvapas.example", ADMIN_ORIGIN: "https://admin.cashvapas.example", BUSINESS_ORIGIN: "https://business.cashvapas.example" })).rejects.toThrow("AUTO_LOGIN");
+});
+test("the three apps must be different addresses under one name", async () => {
+  const start = async (env: Record<string, string>) => { vi.resetModules(); for (const [k, v] of Object.entries({ AUTO_LOGIN: "", ...env })) vi.stubEnv(k, v); try { return await import("../src/config"); } finally { vi.unstubAllEnvs(); vi.resetModules(); } };
+  const site = { WEB_ORIGIN: "https://cashvapas.example", ADMIN_ORIGIN: "https://admin.cashvapas.example", BUSINESS_ORIGIN: "https://business.cashvapas.example" };
+  expect((await start(site)).config.BUSINESS_ORIGIN).toBe(site.BUSINESS_ORIGIN);
+  await expect(start({ ...site, BUSINESS_ORIGIN: "https://business.other.example" })).rejects.toThrow("BUSINESS_ORIGIN must be a subdomain");
+  await expect(start({ ...site, BUSINESS_ORIGIN: site.ADMIN_ORIGIN })).rejects.toThrow("must be different");
 });
 test("an admin with a passkey can't get in with only a code", async () => {
   const boss = await loginAs({ email: "admin@campus.example" }, "9.2.2.2");

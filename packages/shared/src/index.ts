@@ -1,4 +1,5 @@
 export * from "./types";
+export * from "./access";
 export * from "./money";
 export * from "./label";
 export * from "./drops";

@@ -1,5 +1,6 @@
 import { readdir, readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
+import { setUpAppRole } from "./app-role";
 import { pool, tx, q } from "./db";
 export async function migrate() {
   const dir = new URL("../migrations/", import.meta.url);
@@ -15,4 +16,7 @@ export async function migrate() {
     }
   });
 }
-if (process.argv[1] === fileURLToPath(import.meta.url)) await migrate().finally(() => pool.end());
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  // On a server, this runs as the owner and the app signs in as someone with fewer rights.
+  try { await migrate(); if (process.env.APP_DATABASE_URL) { await setUpAppRole(process.env.APP_DATABASE_URL); console.log("the app's own sign-in is ready"); } } finally { await pool.end(); }
+}

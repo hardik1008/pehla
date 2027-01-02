@@ -19,7 +19,7 @@ export async function devRoutes(app: FastifyInstance) {
   });
   if (config.AUTO_LOGIN) app.post("/dev/login", async (req, reply) => {
     // Only pages opened on this computer, not another device on the same Wi-Fi.
-    const from = req.headers.origin, email = from === config.ADMIN_ORIGIN ? config.ADMIN_EMAILS[0] : from === config.WEB_ORIGIN ? config.AUTO_LOGIN : undefined;
+    const from = req.headers.origin, email = from === config.ADMIN_ORIGIN ? config.ADMIN_EMAILS[0] : from === config.BUSINESS_ORIGIN ? config.AUTO_LOGIN_BUSINESS ?? config.AUTO_LOGIN : from === config.WEB_ORIGIN ? config.AUTO_LOGIN : undefined;
     if (!email) throw new HttpError(403, "bad_origin", "Request blocked.");
     const { user, token } = await signInAs(req, { email });
     setSession(reply, token);

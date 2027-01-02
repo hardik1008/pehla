@@ -2,7 +2,7 @@
 import { createRequire } from "node:module";
 import { randomUUID } from "node:crypto";
 const { chromium } = createRequire(import.meta.url)("playwright");
-const base = process.env.BASE_URL ?? "http://localhost:3000", admin = process.env.ADMIN_URL ?? "http://localhost:3001", problems = [], browser = await chromium.launch(), run = Date.now().toString(36);
+const base = process.env.BASE_URL ?? "http://localhost:3000", admin = process.env.ADMIN_URL ?? "http://localhost:3001", biz = process.env.BUSINESS_URL ?? "http://localhost:3002", problems = [], browser = await chromium.launch(), run = Date.now().toString(36);
 const check = (ok, what) => { if (!ok) problems.push(what); };
 /** Someone with their own browser. `quiet` allows errors we cause on purpose. */
 async function person(email, { at = base, quiet, ...opts } = {}) {
@@ -41,7 +41,7 @@ const tour = (who, at, paths) => Promise.all([320, 390, 768, 1280].map(async (wi
     if (process.argv[2] && width !== 768) await page.screenshot({ path: `${process.argv[2]}/x${width}${p.replace(/[/#]/g, "_").slice(0, 24)}.png` });
   } await page.close(); }));
 const pages = [wide, evil].flatMap((s) => [`/b/${s.slug}`, `/b/${s.slug}/traction`]);
-await Promise.all([tour(me, base, ["/", ...pages, "/wallet", "/backed", "/updates", "/account", "/delete-account", "/connect-guide", "/help"]), tour(wide, base, ["#overview", "#orders", "#offers", "#store", "#page"].map((t) => `/studio${t}`)), tour(evil, base, ["#overview", "#orders", "#page"].map((t) => `/studio${t}`)),
+await Promise.all([tour(me, base, ["/", ...pages, "/wallet", "/backed", "/updates", "/account", "/delete-account", "/connect-guide", "/help"]), tour(wide, biz, ["/", "/orders", "/offers", "/offers/drop", "/money", "/connect", "/page", "/more"]), tour(evil, biz, ["/", "/orders", "/page"]),
   tour(team, admin, ["/", "/queue", "/payouts", "/stores", "/people", "/reviews", "/activity"]), tour(await person(null), base, ["/", "/login", pages[0]])]);
 
 // ---------- Impatient fingers ----------

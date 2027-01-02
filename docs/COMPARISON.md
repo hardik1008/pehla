@@ -5,7 +5,7 @@ CashKaro is the baseline. It reported about ₹600 crore in FY26 revenue, up 72%
 | | CashKaro | Cashvapas |
 |---|---|---|
 | Who sells | Large, established brands | New startups, starting with campus ones. Bigger stores can join through a network |
-| Order doesn't show up | You raise a ticket within 30 days ([help page](https://cashkaro.com/gethelp/my-cashback-rewards-is-missing/my-cashback-rewards-did-not-track-what-can-i-do)) | You report it in the wallet. The startup has 72 hours, or it is approved |
+| Order doesn't show up | You raise a ticket within 30 days ([help page](https://cashkaro.com/gethelp/my-cashback-rewards-is-missing/my-cashback-rewards-did-not-track-what-can-i-do)) | You report it in the wallet. The startup has 72 hours, then our team decides |
 | When cashback is confirmed | Can take 90 days or more ([terms](https://cashkaro.com/terms-conditions)) | When the startup's return window closes, usually 7 to 14 days, with the date shown |
 | Smallest withdrawal | ₹250, according to app reviews ([Play Store](https://play.google.com/store/apps/details?id=com.cashkaro&hl=en_US)) | ₹100 |
 | Earning by sharing | A separate app, EarnKaro ([FAQ](https://earnkaro.com/faq)) | Built in |

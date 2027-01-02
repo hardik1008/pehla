@@ -29,7 +29,7 @@ export async function accountRoutes(app: FastifyInstance) {
   app.addHook("onRequest", async (_req, reply) => { reply.header("cache-control", "no-store"); });
 
   app.get("/v1/me", async (req) => ({ user: await auth.currentUser(req), phoneLogin: auth.phoneLoginOn, autoLogin: !!config.AUTO_LOGIN }));
-  app.post("/v1/auth/code", async (req) => { await guard(req); return auth.sendCode(Who.parse(req.body), "login"); });
+  app.post("/v1/auth/code", async (req) => { await guard(req); return auth.sendCode(Who.parse(req.body), "login", null, req.ip); });
   app.post("/v1/auth/verify", async (req, reply) => {
     await guard(req);
     const b = Code.parse(req.body);
@@ -48,11 +48,11 @@ export async function accountRoutes(app: FastifyInstance) {
     return { ok: true };
   });
 
-  app.post("/v1/auth/confirm/code", async (req) => auth.sendConfirmCode(await auth.requireSession(req)));
+  app.post("/v1/auth/confirm/code", async (req) => auth.sendConfirmCode(await auth.requireSession(req), req.ip));
   app.post("/v1/auth/confirm", async (req) => { const s = await auth.requireSession(req), b = Code.parse(req.body); await auth.confirmWithCode(s, b.challengeId, b.code); return { ok: true }; });
   app.post("/v1/auth/confirm/passkey", async (req) => { const s = await auth.requireSession(req), b = Passkey.parse(req.body); await auth.usePasskey(req, b.challengeId, b.response, s); return { ok: true }; });
 
-  app.post("/v1/account/link/code", async (req) => { await guard(req); const s = await auth.requireConfirmed(req); return auth.sendCode(Who.parse(req.body), "link", s.user.id); });
+  app.post("/v1/account/link/code", async (req) => { await guard(req); const s = await auth.requireConfirmed(req); return auth.sendCode(Who.parse(req.body), "link", s.user.id, req.ip); });
   app.post("/v1/account/link", async (req) => { const s = await auth.requireConfirmed(req), b = Code.parse(req.body); return { user: await auth.link(s, b.challengeId, b.code, b.whatsapp) }; });
   app.post("/v1/account/whatsapp", async (req) => {
     const u = await auth.requireUser(req), { on } = z.object({ on: z.boolean() }).parse(req.body);

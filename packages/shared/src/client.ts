@@ -1,4 +1,4 @@
-import type { AdminCampus, AdminDeals, AdminPerson, AdminQueue, AdminReview, AuditEntry, Backed, BrandPage, Business, Campus, Connection, ConnectMethod, Deal, Drops, Growth, MyDrops, Notifications, Offer, Page, PushSettings, PushTopic, Security, SellerRecord, Studio, StudioOrders, Topup, Traction, Visits, User, Wallet } from "./types";
+import type { AdminBrandProfile, AdminMoney, AdminOrder, AdminOrderRow, AdminTicket, BrandCheck, Product, Profile, Sharing, Statement, StudioCustomers, StudioProduct, SystemState, Takeouts, Ticket, TicketTopic, AdminCampus, AdminDeals, AdminPerson, AdminQueue, AdminReview, AdminTeam, AuditEntry, Backed, BrandPage, BrandTeam, Business, Campus, Connection, ConnectMethod, Deal, Drops, Growth, MyDrops, MyPlaceOrder, Notifications, Offer, PlacePage, Page, PushSettings, PushTopic, Security, SellerRecord, Studio, StudioOrders, StudioPlace, StudioPlaceOrders, Topup, Traction, Visits, User, Wallet } from "./types";
 
 export class ApiError extends Error {
   constructor(public status: number, public code: string, message: string) { super(message); }
@@ -85,7 +85,17 @@ export function createClient({ baseUrl, headers, fetch: f = fetch }: Options) {
     pausePayouts: (on: boolean) => call("POST", "/v1/admin/payouts/pause", { on }),
     resolveAlert: (key: string) => call("POST", "/v1/admin/alerts/resolve", { key }),
     brand: (slug: string) => call<BrandPage>("GET", `/v1/brands/${encodeURIComponent(slug)}`),
-    click: (offerId: string, ref?: string) => call<Visit>("POST", "/v1/clicks", { offerId, ref }),
+    /** With a product, it opens that product's own page if the shop has one. */
+    click: (offerId: string, ref?: string, productId?: string) => call<Visit>("POST", "/v1/clicks", { offerId, ref, productId }),
+    products: (p: { q?: string; category?: string; campus?: string; kind?: string; max?: string; all?: string; sort?: string; page?: string } = {}) => call<Page<Product>>("GET", `/v1/products${qs(p)}`),
+    product: (id: string) => call<{ product: Product }>("GET", `/v1/products/${encodeURIComponent(id)}`),
+    profile: () => call<Profile>("GET", "/v1/profile"),
+    sharing: () => call<Sharing>("GET", "/v1/sharing"),
+    tickets: () => call<{ tickets: Ticket[] }>("GET", "/v1/support"),
+    ticket: (id: string) => call<Ticket>("GET", `/v1/support/${id}`),
+    askSupport: (t: { topic: TicketTopic; body: string; conversionId?: string; orderId?: string; payoutId?: string }) => call<{ id: string }>("POST", "/v1/support", t),
+    replyTicket: (id: string, body: string) => call("POST", `/v1/support/${id}/reply`, { body }),
+    closeTicket: (id: string) => call("POST", `/v1/support/${id}/close`, {}),
     drops: () => call<Drops>("GET", "/v1/drops"),
     myDrops: () => call<MyDrops>("GET", "/v1/my-drops"),
     claimDrop: (id: string, ref?: string) => call<Visit & { expiresAt: string }>("POST", `/v1/drops/${id}/claim`, { ref }),
@@ -105,6 +115,16 @@ export function createClient({ baseUrl, headers, fetch: f = fetch }: Options) {
     giftCode: (id: string) => call<{ code: string }>("POST", `/v1/gifts/${id}/code`, {}),
     adminGift: (id: string, d: { status: "sent"; code: string } | { status: "failed"; note: string }) => call("POST", `/v1/admin/gifts/${id}/settle`, d),
     studio: () => call<Studio>("GET", "/v1/studio"),
+    studioProducts: () => call<{ products: StudioProduct[]; max: number }>("GET", "/v1/studio/products"),
+    saveProduct: (id: string | null, p: Omit<StudioProduct, "id" | "hiddenReason">) => call<{ id?: string }>("POST", id ? `/v1/studio/products/${id}` : "/v1/studio/products", p),
+    removeProduct: (id: string) => call("POST", `/v1/studio/products/${id}/remove`, {}),
+    editBrand: (b: unknown) => call<{ waiting: boolean }>("POST", "/v1/studio/brand/details", b),
+    editOffer: (id: string, o: unknown) => call<{ review: boolean }>("POST", `/v1/studio/offers/${id}`, o),
+    customers: (page = 0, repeat = false) => call<StudioCustomers>("GET", `/v1/studio/customers?page=${page}${repeat ? "&repeat=1" : ""}`),
+    statement: (month: string) => call<Statement>("GET", `/v1/studio/statement?month=${month}`),
+    takeouts: () => call<Takeouts>("GET", "/v1/studio/takeouts"),
+    /** `key` is made once per request, so a repeated tap can't take money out twice. */
+    takeOut: (t: { key: string; amountPaise: number; upi: string }) => call<{ id: string }>("POST", "/v1/studio/takeouts", t),
     createBrand: (b: unknown) => call<{ id: string }>("POST", "/v1/studio/brand", b),
     createOffer: (o: unknown) => call<{ id: string }>("POST", "/v1/studio/offers", o),
     setOfferStatus: (id: string, status: "live" | "paused") => call("POST", `/v1/studio/offers/${id}/status`, { status }),
@@ -122,24 +142,48 @@ export function createClient({ baseUrl, headers, fetch: f = fetch }: Options) {
     connection: () => call<{ connection: Connection | null }>("GET", "/v1/studio/connect"),
     connect: (c: { method: ConnectMethod; settings?: object; secret?: string }) => call<{ secret: string | null; brandId: string }>("POST", "/v1/studio/connect", c),
     testConnection: () => call<Visit>("POST", "/v1/studio/connect/test", {}),
-    studioOrders: () => call<StudioOrders>("GET", "/v1/studio/orders"),
+    studioOrders: (q = "", page = 0) => call<StudioOrders>("GET", `/v1/studio/orders${qs({ q, page: page ? String(page) : undefined })}`),
     addOrder: (code: string, amountPaise: number) => call<{ status: string }>("POST", "/v1/studio/orders", { code, amountPaise }),
     cancelOrder: (id: string) => call("POST", `/v1/studio/orders/${id}/cancel`, {}),
+    place: (code: string) => call<PlacePage>("GET", `/v1/at/${encodeURIComponent(code)}`),
+    /** `key` is made once per bill, so a repeated tap can't make two orders. */
+    placeOrder: (code: string, o: { offerId: string; amountPaise: number; key: string; ref?: string }) => call<{ id: string }>("POST", `/v1/at/${encodeURIComponent(code)}/orders`, o),
+    myPlaceOrders: () => call<{ orders: MyPlaceOrder[] }>("GET", "/v1/place-orders"),
+    myPlaceOrder: (id: string) => call<MyPlaceOrder>("GET", `/v1/place-orders/${id}`),
+    sayPaid: (id: string, p: { method: "cash" | "upi"; paymentRef?: string }) => call("POST", `/v1/place-orders/${id}/paid`, p),
+    cancelPlaceOrder: (id: string) => call("POST", `/v1/place-orders/${id}/cancel`, {}),
+    agreeAmount: (id: string, amountPaise: number) => call("POST", `/v1/place-orders/${id}/agree`, { amountPaise }),
+    reportPlaceOrder: (id: string) => call<{ id: string; decideBy: string }>("POST", `/v1/place-orders/${id}/report`, {}),
+    studioPlaceOrders: () => call<StudioPlaceOrders>("GET", "/v1/studio/place-orders"),
+    confirmPlaceOrder: (id: string, amountPaise: number) => call<{ status: "accepted" | "asked" }>("POST", `/v1/studio/place-orders/${id}/confirm`, { amountPaise }),
+    declinePlaceOrder: (id: string, reason: string) => call("POST", `/v1/studio/place-orders/${id}/decline`, { reason }),
+    returnPlaceOrder: (id: string, r: { key: string; amountPaise?: number }) => call<{ status: string }>("POST", `/v1/studio/place-orders/${id}/return`, r),
+    places: () => call<{ places: StudioPlace[]; max: number }>("GET", "/v1/studio/places"),
+    addPlace: (name: string) => call<{ id: string; code: string }>("POST", "/v1/studio/places", { name }),
+    editPlace: (id: string, p: { name?: string; active?: boolean }) => call("POST", `/v1/studio/places/${id}`, p),
+    team: () => call<BrandTeam>("GET", "/v1/studio/team"),
+    invite: (email: string) => call("POST", "/v1/studio/team", { email }),
+    removeMember: (id: string) => call("POST", `/v1/studio/team/${id}/remove`, {}),
+    leaveTeam: () => call("POST", "/v1/studio/team/leave", {}),
+    answerInvite: (id: string, accept: boolean) => call("POST", `/v1/studio/invites/${id}`, { accept }),
     answerMissing: (id: string, d: { approve: true } | { approve: false; reason: string }) => call("POST", `/v1/studio/missing/${id}`, d),
     replyReview: (id: string, reply: string) => call("POST", `/v1/studio/reviews/${id}/reply`, { reply }),
     shareTraction: (on: boolean) => call("POST", "/v1/studio/traction", { on }),
     arrangePhotos: (ids: string[], remove?: string) => call("POST", "/v1/studio/photos/arrange", { ids, remove }),
-    addPhoto: async (file: Blob) => {
-      const h = await headers?.(), res = await patient(120_000, (signal) => f(`${baseUrl}/v1/studio/photos`, { method: "POST", signal, credentials: "include", headers: { "content-type": file.type, ...h }, body: file })).catch(offline);
+    addPhoto: async (file: Blob, product = false) => {
+      const h = await headers?.(), res = await patient(120_000, (signal) => f(`${baseUrl}/v1/studio/${product ? "product-photos" : "photos"}`, { method: "POST", signal, credentials: "include", headers: { "content-type": file.type, ...h }, body: file })).catch(offline);
       const data = (await res.json().catch(() => null)) as any;
       if (!res.ok) throw new ApiError(res.status, data?.code ?? "error", data?.message ?? "That photo is too big. Use one under 10 MB.");
       return data as { id: string };
     },
     adminPeople: (q: string) => call<{ people: AdminPerson[] }>("GET", `/v1/admin/people?q=${encodeURIComponent(q)}`),
     adminBlock: (id: string, d: { on: true; reason: string } | { on: false }) => call("POST", `/v1/admin/people/${id}/block`, d),
+    adminTeam: () => call<AdminTeam>("GET", "/v1/admin/team"),
+    setStaff: (email: string, level: "operations" | "admin" | null) => call("POST", "/v1/admin/team", { email, level }),
     adminReviews: () => call<{ reviews: AdminReview[] }>("GET", "/v1/admin/reviews"),
     adminActivity: () => call<{ entries: AuditEntry[] }>("GET", "/v1/admin/activity"),
     business: () => call<Business>("GET", "/v1/admin/business"),
+    addStartup: (s: unknown) => call<{ id: string; slug: string }>("POST", "/v1/admin/startups", s),
     addPartner: (p: unknown) => call<{ id: string; slug: string; secret: string | null }>("POST", "/v1/admin/partners", p),
     partnerRates: (id: string, r: { commissionBps: number; publicBps: number }) => call("POST", `/v1/admin/partners/${id}/rates`, r),
     adminConnection: (id: string) => call<{ connection: Connection | null }>("GET", `/v1/admin/brands/${id}/connect`),
@@ -148,10 +192,24 @@ export function createClient({ baseUrl, headers, fetch: f = fetch }: Options) {
     adminMissing: (id: string, d: { approve: true } | { approve: false; reason: string }) => call("POST", `/v1/admin/missing/${id}`, d),
     adminHideReview: (id: string) => call("POST", `/v1/admin/reviews/${id}/hide`, {}),
     adminQueue: () => call<AdminQueue>("GET", "/v1/admin/queue"),
-    adminBrand: (id: string, status: string) => call("POST", `/v1/admin/brands/${id}/status`, { status }),
+    adminBrand: (id: string, d: { status: "approved" } | { status: "suspended"; reason: string }) => call("POST", `/v1/admin/brands/${id}/status`, d),
+    adminProfile: (id: string) => call<AdminBrandProfile>("GET", `/v1/admin/brands/${id}/profile`),
+    adminCheck: (id: string, d: { item: BrandCheck; on: boolean; note?: string }) => call("POST", `/v1/admin/brands/${id}/checks`, d),
+    adminDetails: (id: string, d: { approve: true; askedAt: string } | { approve: false; askedAt: string; reason: string }) => call("POST", `/v1/admin/brands/${id}/details`, d),
+    adminHideProduct: (id: string, reason: string | null) => call("POST", `/v1/admin/products/${id}/hide`, { reason }),
+    adminOrders: (q: string) => call<{ orders: AdminOrderRow[] }>("GET", `/v1/admin/orders?q=${encodeURIComponent(q)}`),
+    adminOrder: (id: string) => call<AdminOrder>("GET", `/v1/admin/orders/${id}`),
+    adminTickets: (show: "open" | "answered" | "closed") => call<{ tickets: AdminTicket[] }>("GET", `/v1/admin/support?show=${show}`),
+    adminTicket: (id: string) => call<AdminTicket>("GET", `/v1/admin/support/${id}`),
+    adminAnswer: (id: string, d: { body: string } | { close: true }) => call("POST", `/v1/admin/support/${id}`, d),
+    adminMoney: () => call<AdminMoney>("GET", "/v1/admin/money"),
+    adminApprove: (id: string, approve: boolean) => call("POST", `/v1/admin/approvals/${id}`, { approve }),
+    adminTakeout: (id: string, status: "paid" | "failed", reference: string) => call<{ waiting: boolean }>("POST", `/v1/admin/takeouts/${id}/settle`, { status, reference }),
+    adminSystem: () => call<SystemState>("GET", "/v1/admin/system"),
     adminOffer: (id: string, status: string) => call("POST", `/v1/admin/offers/${id}/status`, { status }),
-    adminFund: (id: string, amountPaise: number, reference: string) => call("POST", `/v1/admin/brands/${id}/funds`, { amountPaise, reference }),
-    adminPayout: (id: string, status: "paid" | "failed" | "send", reference: string) => call("POST", `/v1/admin/payouts/${id}/settle`, { status, reference }),
+    /** `waiting`: it's large, so a second person has to agree first. */
+    adminFund: (id: string, amountPaise: number, reference: string) => call<{ waiting: boolean }>("POST", `/v1/admin/brands/${id}/funds`, { amountPaise, reference }),
+    adminPayout: (id: string, status: "paid" | "failed" | "send", reference: string) => call<{ waiting: boolean }>("POST", `/v1/admin/payouts/${id}/settle`, { status, reference }),
   };
 }
 export type Client = ReturnType<typeof createClient>;

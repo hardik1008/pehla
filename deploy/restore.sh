@@ -5,7 +5,7 @@ set -euo pipefail
 file=$(realpath "${1:?which backup file?}"); cd "$(dirname "$0")"
 name="restored_$(date -u +%Y%m%d%H%M%S)"; run() { docker compose exec -T db "$@"; }
 run createdb -U cashvapas "$name"
-run pg_restore -U cashvapas -d "$name" --no-owner --exit-on-error < "$file"
+run pg_restore -U cashvapas -d "$name" --no-owner --no-privileges --exit-on-error < "$file"
 run psql -U cashvapas -d "$name" -At <<'SQL'
 select 'people: ' || count(*) from users;
 select 'orders: ' || count(*) from conversions;

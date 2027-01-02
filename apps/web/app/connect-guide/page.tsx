@@ -28,7 +28,7 @@ async function tellCashvapas(path, data) {
 // ₹540 of products, without delivery
 await tellCashvapas("/v1/orders",
   { clickId, orderId: "1042", amountPaise: 54000 });`}</pre>
-    <p>The studio shows your own address, brand ID and secret.</p>
+    <p>Cashvapas Business shows your own address, brand ID and secret.</p>
     <h2>3. Tell us about returns</h2><pre tabIndex={0}>{`// The whole order was cancelled or returned
 await tellCashvapas("/v1/orders/reverse", { orderId: "1042" });
 

@@ -7,18 +7,18 @@ Every store goes through the same engine (`apps/api/src/connect`). It sends shop
 | Shopify | `cashvapas_click` in the address | Webhooks for paid, cancelled and refunded orders |
 | WooCommerce | `cashvapas_click` in the address | The "Order updated" webhook |
 | Own website | `cashvapas_click` in the address | Signed calls from their server |
-| Instagram, WhatsApp | A six-letter code | The founder types the code and amount in the studio, or answers yes when the shopper says they paid |
+| Instagram, WhatsApp | A six-letter code | The founder types the code and amount in Cashvapas Business, or answers yes when the shopper says they paid |
 | Bigger stores, through an affiliate network | The network's link, with our code as the sub ID | The network's postback |
 
 ## Going live
-Nobody can send shoppers to a store until it passes a test in the studio. The checks are: the landing page opens and keeps our code, a test order arrives, the same order sent twice counts once, and a return arrives. Shopify and WooCommerce skip the "twice" check. Chat stores and networks need only the test order. Test orders never touch money.
+Nobody can send shoppers to a store until it passes a test in Cashvapas Business. The checks are: the landing page opens and keeps our code, a test order arrives, the same order sent twice counts once, and a return arrives. Shopify and WooCommerce skip the "twice" check. Chat stores and networks need only the test order. Test orders never touch money.
 
 After that we open the landing page about every six hours. Three failures in a row hide the offers, tell the founder, and start checks every ten minutes until it recovers. We also notice silence: if a store's own history says at least ten orders should have come and none did, it is hidden too, until a new test passes.
 
 ## Chat sellers: both sides confirm
 A chat seller pays for every order they report, so we don't rely on them alone. After paying, the shopper opens the wallet and enters the amount, and a UPI reference if they have one. If they forget, we ask them once the next day.
 
-The seller answers yes or no in the studio, or with a button on WhatsApp if they agreed to updates there. No answer within 72 hours counts as yes. After a no, the shopper can ask our team. While the shopper's amount is waiting, the seller can't enter one more than 30% lower for the same code. A code pays once, whoever reports it first.
+The seller answers yes or no in Cashvapas Business, or with a button on WhatsApp if they agreed to updates there. No answer within 72 hours sends it to our team, who decide. After a no, the shopper can ask our team. While the shopper's amount is waiting, the seller can't enter one more than 30% lower for the same code. A code pays once, whoever reports it first.
 
 A person decides instead of the clock when the shopper has already won three times by silence in 90 days, or when the same shopper has a similar order from that seller in the last week.
 

@@ -21,7 +21,7 @@ export default function Root() {
   useEffect(() => { if (ready || failed) SplashScreen.hideAsync().catch(() => {}); }, [ready, failed]);
   const shown = ready || !!failed;
   // Wait for the first screen, or there is nowhere to navigate yet.
-  useEffect(() => shown ? onNotificationTap((href) => { if (href.startsWith("/studio")) WebBrowser.openBrowserAsync(WEB_URL + href); else router.push((href === "/updates" || href === "/account" ? "/you" : href) as any); }) : undefined, [shown]);
+  useEffect(() => shown ? onNotificationTap((href) => { if (/^\/(studio|orders)/.test(href)) WebBrowser.openBrowserAsync(WEB_URL + href); else router.push((href === "/updates" || href === "/account" ? "/you" : href) as any); }) : undefined, [shown]);
   if (!shown) return null;
   return <SessionProvider><ConfirmProvider><SavedProvider><VisitProvider><StatusBar style="dark" /><Stack screenOptions={{ headerTintColor: color.ink, headerTitleStyle: { fontFamily: font.semi }, headerShadowVisible: false, contentStyle: { backgroundColor: "#fff" }, headerBackButtonDisplayMode: "minimal" }}>
     <Stack.Screen name="(tabs)" options={{ headerShown: false }} /><Stack.Screen name="b/[slug]" options={{ title: "" }} /><Stack.Screen name="deals" options={{ title: "" }} /><Stack.Screen name="login" options={{ presentation: "modal", title: "Sign in" }} /><Stack.Screen name="delete-account" options={{ title: "" }} /></Stack></VisitProvider></SavedProvider></ConfirmProvider></SessionProvider>;

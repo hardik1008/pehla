@@ -1,18 +1,20 @@
 "use client";
-import { GIFT_CARDS, GIFT_STEP, inr, points, worth, type Conversion, type Visits, type Wallet } from "@cashvapas/shared";
+import { GIFT_CARDS, GIFT_STEP, inr, points, worth, type Conversion, type MyPlaceOrder, type Visits, type Wallet } from "@cashvapas/shared";
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useConfirm } from "@cashvapas/web-ui/confirm";
+import { Ask } from "@/components/ask";
+import { StallRows, stillOpen } from "@/components/stall";
 import { Trail } from "@/components/ui";
 import { useRequireUser } from "@cashvapas/web-ui/user";
 import { api } from "@cashvapas/web-ui/api";
 const day = (s: string) => new Date(s).toLocaleDateString("en-IN", { day: "numeric", month: "short" });
 export default function WalletPage() {
   const user = useRequireUser(), guard = useConfirm();
-  const [w, setW] = useState<Wallet>(), [v, setV] = useState<Visits>(), [error, setError] = useState(""), [msg, setMsg] = useState(""), [busy, setBusy] = useState(false), [amount, setAmount] = useState(""), [upi, setUpi] = useState("");
+  const [w, setW] = useState<Wallet>(), [v, setV] = useState<Visits>(), [stall, setStall] = useState<MyPlaceOrder[]>([]), [show, setShow] = useState<"all" | Conversion["status"]>("all"), [error, setError] = useState(""), [msg, setMsg] = useState(""), [busy, setBusy] = useState(false), [amount, setAmount] = useState(""), [upi, setUpi] = useState("");
   // One key per attempt: a retry after a lost connection can't withdraw twice.
   const key = useRef<string>(undefined);
-  const load = useCallback(() => Promise.all([api.wallet().then(setW, (e) => setError(e.message)), api.visits().then(setV, () => {})]), []);
+  const load = useCallback(() => Promise.all([api.wallet().then(setW, (e) => setError(e.message)), api.visits().then(setV, () => {}), api.myPlaceOrders().then((r) => setStall(r.orders), () => {})]), []);
   useEffect(() => { if (user) load(); }, [user, load]);
   async function withdraw(e: React.FormEvent) {
     e.preventDefault(); setBusy(true); setError(""); setMsg("");
@@ -23,17 +25,19 @@ export default function WalletPage() {
   const change = (f: (v: string) => void) => (e: React.ChangeEvent<HTMLInputElement>) => { key.current = undefined; f(e.target.value); };
   if (!w) return <section className="band"><h1>Wallet</h1>{error ? <p role="alert" className="error">{error}</p> : <p aria-busy>Loading your wallet…</p>}</section>;
   const can = w.availablePaise >= w.minPayoutPaise;
-  return <><section className="band balance"><div><h1>Ready to withdraw</h1><p className="money" style={{ "--n": inr(w.availablePaise).length } as React.CSSProperties}>{inr(w.availablePaise)}</p><dl><div><dt>Waiting to unlock</dt><dd>{inr(w.pendingPaise)}</dd></div><div><dt>Earned so far</dt><dd>{inr(w.earnedPaise)}</dd></div></dl></div>
+  return <><section className="band balance"><div><h1>Ready to withdraw</h1><p className="money" style={{ "--n": inr(w.availablePaise).length } as React.CSSProperties}>{inr(w.availablePaise)}</p><dl><div><dt>On its way</dt><dd>{inr(w.pendingPaise)}</dd></div><div><dt>Earned so far</dt><dd>{inr(w.earnedPaise)}</dd></div></dl></div>
     <form onSubmit={withdraw}><label htmlFor="amt">Amount in rupees</label><input id="amt" type="number" inputMode="decimal" min={w.minPayoutPaise / 100} max={w.availablePaise / 100} step="0.01" required disabled={!can} value={amount} onChange={change(setAmount)} />
       <label htmlFor="upi">UPI ID</label><input id="upi" required disabled={!can} placeholder="name@bank" autoCapitalize="none" value={upi} onChange={change(setUpi)} />
       <button className="btn big" disabled={!can || busy}>{busy ? "Sending…" : "Withdraw"}</button>{!can && <p>You can withdraw once you have {inr(w.minPayoutPaise)}.</p>}
       {error && <p role="alert" className="error">{error}</p>}{msg && <p role="status">{msg}</p>}</form></section>
     {(w.points.availablePaise + w.points.pendingPaise > 0 || w.points.gifts.length > 0) && <Points w={w} reload={load} />}
-    <section className="band wallet"><div><h2>Your orders</h2>
-      {w.conversions.length ? <ul className="rows">{w.conversions.map((c) => <Order key={c.id} c={c} reload={load} />)}</ul> : <div className="empty" style={{ margin: "16px 0 40px" }}><p>Your first cashback will show up here, usually within a day of ordering.</p><Link href="/" className="btn">Find something to buy</Link></div>}
-      {w.payouts.length > 0 && <><h2>Withdrawals</h2><ul className="rows">{w.payouts.map((p) => <li key={p.id}><div><b>{p.upi}</b><span>{day(p.createdAt)}</span></div><div><b>{inr(p.amountPaise)}</b><span>{{ requested: "Processing", paid: "Paid", failed: "Failed, money returned" }[p.status]}</span></div></li>)}</ul></>}</div>
+    <section className="band wallet"><div>{stall.some(stillOpen) && <><h2>At a stall</h2><StallRows orders={stall.filter(stillOpen)} /></>}<div className="headrow"><h2>Your orders</h2>{stall.length > 0 && <Link href="/orders">All stall orders</Link>}</div>
+      {w.conversions.length > 0 && <div className="picks" role="group" aria-label="Show">{SHOW.filter(([id]) => id === "all" || w.conversions.some((c) => c.status === id)).map(([id, name]) => <button key={id} aria-pressed={show === id} onClick={() => setShow(id)}>{name}</button>)}</div>}
+      {w.conversions.length ? <ul className="rows">{w.conversions.filter((c) => show === "all" || c.status === show).map((c) => <Order key={c.id} c={c} reload={load} />)}</ul> : <div className="empty" style={{ margin: "16px 0 40px" }}><p>Your first cashback will show up here, usually within a day of ordering.</p><Link href="/" className="btn">Find something to buy</Link></div>}
+      {w.payouts.length > 0 && <><h2 id="withdrawals">Withdrawals</h2><ul className="rows">{w.payouts.map((p) => <li key={p.id} className="withhelp"><div><b>{p.upi}</b><span>{day(p.createdAt)}</span></div><div><b>{inr(p.amountPaise)}</b><span>{{ requested: "Processing", paid: "Paid", failed: "Failed, money returned" }[p.status]}</span></div><Ask topic="withdrawal" payoutId={p.id} label="Get help" /></li>)}</ul></>}</div>
       {v && <Missing v={v} reload={load} />}</section></>;
 }
+const SHOW = [["all", "All"], ["pending", "On its way"], ["confirmed", "Ready"], ["reversed", "Returned"]] as const;
 /** Points from stores that don't allow cash. A person buys each gift card, so it isn't instant. */
 function Points({ w, reload }: { w: Wallet; reload: () => void }) {
   const guard = useConfirm(), p = w.points, most = Math.floor(p.availablePaise / GIFT_STEP), [shop, setShop] = useState<string>(GIFT_CARDS[0]), [n, setN] = useState("1"), [busy, setBusy] = useState(false), [error, setError] = useState(""), [msg, setMsg] = useState(""), [codes, setCodes] = useState<Record<string, string>>({});
@@ -47,11 +51,11 @@ function Points({ w, reload }: { w: Wallet; reload: () => void }) {
       <button className="btn big" disabled={!most || busy}>{busy ? "One moment…" : "Get gift card"}</button>{!most && <p>You can get a gift card once you have {points(GIFT_STEP)}.</p>}{error && <p role="alert" className="error">{error}</p>}{msg && <p role="status">{msg}</p>}</form></section>;
 }
 function Order({ c, reload }: { c: Conversion; reload: () => void }) {
-  const waiting = new Date(c.confirmAt) > new Date(), state = c.status === "pending" ? (waiting ? `Unlocks ${day(c.confirmAt)}` : "Unlocking soon") : c.status === "confirmed" ? "Unlocked" : "Order returned", status = c.checking ? "Our team is checking" : state;
+  const waiting = new Date(c.confirmAt) > new Date(), state = c.status === "pending" ? c.held ? "Waiting for our team" : c.late ? "Waiting for the startup’s money" : (waiting ? `Unlocks ${day(c.confirmAt)}` : "Unlocking soon") : c.status === "confirmed" ? "Unlocked" : "Order returned", status = c.checking ? "Our team is checking" : state;
   return <li className="order"><details><summary><span><b>{c.brandName}</b>{c.role === "sharer" ? "A friend bought through your link" : `You spent ${inr(c.amountPaise)}`}</span><span className={c.status}><b>{worth(c.rewardPaise, c.reward)}</b>{status}</span></summary>
-    <Trail steps={[{ what: c.role === "sharer" ? "Your friend visited the store" : "You visited the store", when: day(c.clickedAt), state: "done" }, { what: c.orderRef ? `The store reported order ${c.orderRef}` : "The store reported the order", when: day(c.createdAt), state: "done" },
+    <Trail steps={[{ what: c.placeOrderId ? "You scanned their code" : c.role === "sharer" ? "Your friend visited the store" : "You visited the store", when: day(c.clickedAt), state: "done" }, { what: c.placeOrderId ? "The seller confirmed your payment" : c.orderRef ? `The store reported order ${c.orderRef}` : "The store reported the order", when: day(c.createdAt), state: "done" },
       ...(c.refundedPaise ? [{ what: `${inr(c.refundedPaise)} was refunded, so your ${c.reward === "points" ? "points" : "cashback"} changed`, when: "", state: "done" as const }] : []),
-      ...(c.status === "reversed" ? [{ what: "The order was returned", when: "", state: "off" as const }] : [{ what: c.status === "confirmed" ? "The return window closed" : "The return window closes", when: day(c.confirmAt), state: waiting ? undefined : "done" as const }, { what: c.reward === "points" ? "Ready to swap for a gift card" : "Ready to send to your UPI", when: "", state: c.status === "confirmed" ? "done" as const : undefined }])]} />{c.canDispute && <Dispute c={c} reload={reload} />}</details></li>;
+      ...(c.status === "reversed" ? [{ what: "The order was returned", when: "", state: "off" as const }] : [{ what: c.status === "confirmed" ? "The return window closed" : "The return window closes", when: day(c.confirmAt), state: waiting ? undefined : "done" as const }, { what: c.reward === "points" ? "Ready to swap for a gift card" : "Ready to send to your UPI", when: "", state: c.status === "confirmed" ? "done" as const : undefined }])]} />{c.placeOrderId && <Link href={`/orders/${c.placeOrderId}`} className="btn small ghost" style={{ marginBottom: 20, marginRight: 8 }}>Order details</Link>}{c.status === "pending" && c.held && <p className="note">Our team has paused {c.brandName} while we look into something. Your cashback waits until we’ve decided. You don’t need to do anything.</p>}{c.status === "pending" && !c.held && c.late && <p className="note">The return window has closed, but the money {c.brandName} set aside isn’t free yet. It unlocks by itself as soon as it is.</p>}{c.canDispute && <Dispute c={c} reload={reload} />}<Ask topic="order" conversionId={c.id} label="Get help with this order" /></details></li>;
 }
 /** A chat seller types orders in by hand, so the shopper can ask for a second look. */
 function Dispute({ c, reload }: { c: Conversion; reload: () => void }) {
@@ -76,7 +80,7 @@ function Missing({ v, reload }: { v: Visits; reload: () => void }) {
       {x.code && <><label htmlFor="pay">UPI reference, if you have it</label><input id="pay" maxLength={40} autoComplete="off" value={pay} onChange={(e) => setPay(e.target.value)} /></>}
       <div className="acts"><button type="button" className="btn small ghost" onClick={() => open()}>Cancel</button><button className="btn small" disabled={busy}>{x.code ? "Tell the seller" : "Report it"}</button></div></form>
       : <button className={`btn small ${x.code ? "" : "ghost"}`} onClick={() => open(x.clickId)}>{x.code ? "I paid" : "Report"}</button>}</li>;
-  return <aside>{chats.length > 0 && <><h2>Bought in a chat?</h2><p>Tell us what you paid. The seller has 72 hours to say yes or no, or we approve your cashback.</p><ul className="rows" style={{ marginBottom: 36 }}>{chats.map(row)}</ul></>}<h2>Is an order missing?</h2><p>Orders usually show up within a day. If yours didn’t, pick the store you visited. Startups have 72 hours to answer, or we approve your cashback. For big stores, wait three days first, then our team checks.</p>
+  return <aside>{chats.length > 0 && <><h2>Bought in a chat?</h2><p>Tell us what you paid. The seller has 72 hours to say yes or no. If they don’t, our team decides.</p><ul className="rows" style={{ marginBottom: 36 }}>{chats.map(row)}</ul></>}<h2>Is an order missing?</h2><p>Orders usually show up within a day. If yours didn’t, pick the store you visited. Startups have 72 hours to answer. If they don’t, our team decides. For big stores, wait three days first, then our team checks.</p>
     {error && <p role="alert" className="error">{error}</p>}
     {v.reports.length > 0 && <ul className="rows">{v.reports.map((r) => <li key={r.id}><div><b>{r.brandName}, {inr(r.amountPaise)}</b><span>{REPORT[r.status]}{r.status === "open" && `, until ${new Date(r.decideBy).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}`}{r.auto && ", because they didn’t answer in time"}{r.reason && `: ${r.reason}`}</span></div>{r.status === "declined" && <button className="btn small ghost" disabled={busy} onClick={() => run(() => api.escalateMissing(r.id))}>Ask us to check</button>}</li>)}</ul>}
     {stores.length ? <ul className="rows">{stores.map(row)}</ul> : !v.reports.length && !chats.length && <p className="soft">Stores you visit in the next 30 days will be listed here.</p>}</aside>;

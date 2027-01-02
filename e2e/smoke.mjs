@@ -1,7 +1,7 @@
 // Runs the main journey against a seeded development server: node e2e/smoke.mjs [screenshot dir]
 import { createRequire } from "node:module";
 const { chromium } = createRequire(import.meta.url)("playwright");
-const dir = process.argv[2], base = process.env.BASE_URL ?? "http://localhost:3000", problems = [];
+const dir = process.argv[2], base = process.env.BASE_URL ?? "http://localhost:3000", biz = process.env.BUSINESS_URL ?? "http://localhost:3002", problems = [];
 const browser = await chromium.launch();
 async function open(width, height, colorScheme = "light") {
   const ctx = await browser.newContext({ viewport: { width, height }, colorScheme }), page = await ctx.newPage(); page.setDefaultTimeout(8000);
@@ -29,7 +29,7 @@ await d.page.getByRole("button", { name: "Shop and get 25% back" }).click(); awa
 await d.page.getByRole("button", { name: /Place order/ }).click(); await d.page.getByRole("link", { name: "See your wallet" }).click();
 await d.page.getByText("₹162.25").first().waitFor(); await d.shot("wallet", true);
 await d.page.getByLabel("Amount in rupees").fill("100"); await d.page.getByLabel("UPI ID").fill("student@bank");
-await d.page.getByRole("button", { name: "Withdraw" }).click(); await d.page.getByText("on its way").waitFor();
+await d.page.getByRole("button", { name: "Withdraw" }).click(); await d.page.getByText("is on its way to").waitFor();
 
 await d.page.getByRole("link", { name: /Updates/ }).click(); await d.page.getByText("₹162.25 is on its way").first().waitFor(); await d.shot("updates", true);
 const r = await open(1280, 860);
@@ -40,15 +40,15 @@ await r.page.getByRole("button", { name: /Place order/ }).click(); await r.page.
 await r.page.goto(base); await r.page.getByText("You got one").waitFor();
 
 const f = await open(1280, 860);
-await f.page.goto(`${base}/login?next=/studio`); await f.login("founder@campus.example"); await f.page.waitForURL("**/studio**");
+await f.page.goto(`${biz}/login`); await f.login("founder@campus.example");
 await f.page.getByText("Funds left").waitFor(); await f.shot("studio", true);
-await f.page.getByRole("button", { name: "Offers and drops" }).click(); await f.page.getByRole("button", { name: "New offer" }).click(); await f.page.getByLabel("Title").fill("Festival cashback"); await f.page.getByLabel("Link shoppers land on").fill("http://localhost:3000/demo-store?x=1");
-await f.shot("offer-form", true); await f.page.getByRole("button", { name: "Send for review" }).click(); await f.page.getByText(/In review/).first().waitFor();
-await f.page.getByRole("button", { name: "New drop" }).click(); await f.page.getByLabel("Starts").fill(new Date(Date.now() + (3 + Math.random() * 300) * 864e5).toISOString().slice(0, 16)); await f.shot("drop-form", true); await f.page.getByRole("button", { name: "Send for review" }).click(); await f.page.getByText(/for 50 buyers/).first().waitFor();
+await f.page.goto(`${biz}/offers/new`); await f.page.getByLabel("Title").fill("Festival cashback"); await f.page.getByText("More options").click(); await f.page.getByLabel("Link shoppers land on").fill("http://localhost:3000/demo-store?x=1");
+await f.shot("offer-form", true); await f.page.getByRole("button", { name: "Send for review" }).click(); await f.page.locator("main").getByText("Being checked", { exact: true }).first().waitFor();
+await f.page.getByRole("link", { name: "New drop" }).click(); await f.page.getByLabel("Starts").fill(new Date(Date.now() + (3 + Math.random() * 300) * 864e5).toISOString().slice(0, 16)); await f.shot("drop-form", true); await f.page.getByRole("button", { name: "Send for review" }).click(); await f.page.getByText(/for 50 buyers/).first().waitFor();
 
 const m = await open(390, 844);
 await m.page.goto(base); await m.shot("m-home", true); await m.page.goto(`${base}/b/tapri-labs`); await m.shot("m-brand", true);
-await m.page.goto(`${base}/login?next=/studio`); await m.login(`new${Date.now()}@mail.example`); await m.page.getByText("List your startup").first().waitFor(); await m.shot("m-setup", true);
+await m.page.goto(`${biz}/login`); await m.login(`new${Date.now()}@mail.example`); await m.page.getByText("How do you sell?").first().waitFor(); await m.shot("m-setup", true);
 await m.page.goto(`${base}/wallet`); await m.page.getByText("Your first cashback").waitFor(); await m.shot("m-wallet", true);
 await m.page.goto(`${base}/`); await Promise.all([m.page.waitForResponse("**/parchi/save"), m.page.getByRole("button", { name: "Save Parchi" }).click()]); await m.page.goto(`${base}/backed`); await m.page.getByRole("link", { name: "Parchi" }).waitFor(); await m.shot("m-backed", true);
 const k = await open(1280, 860, "dark"); await k.page.goto(base); await k.shot("dark-home", true);

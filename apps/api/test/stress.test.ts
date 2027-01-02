@@ -127,7 +127,8 @@ test("a refund or cancellation that overtakes its order still counts", async () 
 test("an order approved as missing isn't paid again when the store finds it", async () => {
   s = await open("shopify"); const me = await login(), click = await visit(me);
   // The shopper knows it as #1001. Shopify calls it 5550001.
-  await me.call("POST", "/v1/missing", { clickId: click, orderRef: "#1001", amountPaise: 500_00 }); await pool.query("update missing_orders set decide_by = now()"); await settleOverdue();
+  await me.call("POST", "/v1/missing", { clickId: click, orderRef: "#1001", amountPaise: 500_00 }); await pool.query("update missing_orders set decide_by = now()"); await settleOverdue(); expect(await pending(me)).toBe(0);
+  await admin.call("POST", `/v1/admin/missing/${(await q(pool, "select id from missing_orders where click_id = $1", [click]))[0].id}`, { approve: true });
   expect(await pending(me)).toBe(50_00); await paid(5550001, click); await paid(5550001, click); expect(await pending(me)).toBe(50_00);
   await refund(5550001, 1, 500); expect(await pending(me)).toBe(0); // and the store can still send it back
   // The other way round: already paid under Shopify's number, then reported under the shopper's.
@@ -240,6 +241,7 @@ test("two release jobs paying the same person never jam", async () => {
   await t.sum();
 });
 test("money chaos: thousands of clashing actions, and every paisa still adds up", async () => {
+  admin = await login("admin@campus.example"); // from a fresh address, so the earlier tests don't use up its limit
   const shops = [s, await open("api", 300_00), await open("api", 5_000_00)], people = await Promise.all(Array.from({ length: 40 }, () => login()));
   for (const x of shops) { const at = (m: number) => new Date(Date.now() + m * 60_000).toISOString(); const d = (await x.founder.call("POST", "/v1/studio/drops", { offerId: x.offerId, bps: 4000, slots: 8, startsAt: at(0), endsAt: at(600) })).json().id; await admin.call("POST", `/v1/admin/drops/${d}/status`, { status: "approved" }); (x as any).drop = d; }
   const rnd = (k: number) => Math.floor(Math.random() * k), one = <T,>(a: T[]) => a[rnd(a.length)]!;
@@ -253,7 +255,7 @@ test("money chaos: thousands of clashing actions, and every paisa still adds up"
     [2, async () => { if (!seen.length) return; const v = one(seen); note("missing", await v.me.call("POST", "/v1/missing", { clickId: v.click, orderRef: rnd(2) && orders.length ? one(orders).id : `m${rnd(1e6)}`, amountPaise: 1 + rnd(2000_00) })); }],
     [1, async () => { const shop = one(shops), { missing } = (await shop.founder.call("GET", "/v1/studio/orders")).json(); if (missing.length) note("decide", await shop.founder.call("POST", `/v1/studio/missing/${one<any>(missing).id}`, rnd(3) ? { approve: true } : { approve: false, reason: "No such order here" })); }],
     [2, async () => { const me = one(people), key = randomUUID(); (await Promise.all([1, 2].map(() => me.call("POST", "/v1/payouts", { amountPaise: 100_00 + rnd(50_00), upi: "me@bank" }, { "idempotency-key": key })))).forEach((r) => note("withdraw", r)); }],
-    [1, async () => { const { payouts } = (await admin.call("GET", "/v1/admin/queue")).json(); if (payouts.length) note("settle", await admin.call("POST", `/v1/admin/payouts/${one<any>(payouts).id}/settle`, { status: one(["paid", "failed"]), reference: `REF${rnd(1e9)}` })); }],
+    [1, async () => { const r = await admin.call("GET", "/v1/admin/queue"); note("queue", r); const { payouts = [] } = r.json(); if (r.statusCode !== 200) throw new Error(`queue: ${r.statusCode} ${r.body}`); if (payouts.length) note("settle", await admin.call("POST", `/v1/admin/payouts/${one<any>(payouts).id}/settle`, { status: one(["paid", "failed"]), reference: `REF${rnd(1e9)}` })); }],
     [1, async () => note("fund", await admin.call("POST", `/v1/admin/brands/${one(shops).brandId}/funds`, { amountPaise: 1 + rnd(500_00), reference: `F${rnd(50)}xxxx` }))],
     [1, async () => { await pool.query("update conversions set confirm_at = now() where id in (select id from conversions where status = 'pending' and random() < 0.3 for update skip locked)"); await Promise.all([confirmDue(), confirmDue()]); }],
     [1, async () => { await pool.query("update claims set expires_at = now() - interval '1 hour' where id in (select id from claims where status = 'held' and random() < 0.3 for update skip locked)"); await Promise.all([releaseExpiredClaims(), releaseExpiredClaims()]); }],

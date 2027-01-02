@@ -15,7 +15,7 @@ const control = windows ? (await import("@embedded-postgres/windows-x64")).pg_ct
 const ctl = (...a) => spawnSync(control, ["-D", data, "-w", ...a], { stdio: "ignore" }).status === 0;
 if (windows && existsSync(path.join(data, "postmaster.pid"))) ctl("stop", "-m", "fast"); // left behind when the window was closed
 const free = (port) => new Promise((ok) => { const s = createServer(); s.once("error", () => ok(false)); s.listen(port, () => s.close(() => ok(true))); });
-for (const p of [3000, 3001, 4000, DB]) if (!(await free(p))) stop(`Something is already using port ${p}. If Cashvapas is open in another window, close that first. Otherwise restart the computer and try again.`);
+for (const p of [3000, 3001, 3002, 4000, DB]) if (!(await free(p))) stop(`Something is already using port ${p}. If Cashvapas is open in another window, close that first. Otherwise restart the computer and try again.`);
 if (!existsSync("apps/api/.env")) copyFileSync("apps/api/.env.example", "apps/api/.env");
 // A first start that was interrupted leaves half a database behind, so begin again.
 if (process.argv.includes("--fresh") || !existsSync(ready)) { rmSync(ready, { force: true }); rmSync(data, { recursive: true, force: true }); }
@@ -50,18 +50,18 @@ try {
   }
 } catch (e) { console.error(said); console.error(e ?? "The database did not start."); console.error("\nCashvapas could not start. Copy the lines above and send them to whoever is helping you."); await end(1); }
 // In a group of their own on Mac and Linux, so stopping reaches every part.
-const [cmd, list, opts] = args(["--parallel", "--filter", "@cashvapas/api", "--filter", "@cashvapas/web", "--filter", "@cashvapas/admin", "dev"]);
+const [cmd, list, opts] = args(["--parallel", "--filter", "@cashvapas/api", "--filter", "@cashvapas/web", "--filter", "@cashvapas/admin", "--filter", "@cashvapas/business", "dev"]);
 apps = spawn(cmd, list, { ...opts, detached: !windows });
 apps.on("exit", (code) => end(code ?? 0));
 const up = async (url) => { for (let i = 0; i < 180 && !ending; i++) { try { if ((await fetch(url, { signal: AbortSignal.timeout(60_000) })).ok) return true; } catch { /* not yet */ } await new Promise((r) => setTimeout(r, 1000)); } return false; };
-const all = (await Promise.all(["http://localhost:4000/readyz", "http://localhost:3000", "http://localhost:3001"].map(up))).every(Boolean);
+const all = (await Promise.all(["http://localhost:4000/readyz", "http://localhost:3000", "http://localhost:3001", "http://localhost:3002/login"].map(up))).every(Boolean);
 if (!ending) console.log(all ? `
 ============================================================
  Cashvapas is running. Keep this window open.
 
- Shop            http://localhost:3000         student@campus.example
- Founder studio  http://localhost:3000/studio  founder@campus.example
- Admin app       http://localhost:3001         admin@campus.example
+ Shop          http://localhost:3000   student@campus.example
+ Business app  http://localhost:3002   founder@campus.example
+ Admin app     http://localhost:3001   admin@campus.example
 
  Sign in with Email. The code appears on the screen.
  To stop, press Ctrl+C or close this window.

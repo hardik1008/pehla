@@ -1,0 +1,207 @@
+import type { PlaceOrder } from "@cashvapas/shared";
+import { inr, splitOrder } from "@cashvapas/shared";
+import type { PoolClient } from "pg";
+import { pool, q, tx } from "./db";
+import { bad, conflict, notFound } from "./errors";
+import { emit } from "./events";
+import { note, refIsFree } from "./order-log";
+import { giveCode, lockVisit, openVisit, recordOrder, refundOrder, reverseOrder } from "./rewards";
+import { did, WORKS_FOR } from "./team";
+
+export const WAIT_HOURS = 2;
+/** A seller who was offline can still say yes for this long. */
+export const LATE_DAYS = 7;
+/** Time for the seller to look at their phone before we let the customer complain. */
+const PATIENCE_MINUTES = 10;
+
+/** One order, locked. The visit comes first, like everywhere else that touches an order. */
+async function take(c: PoolClient, id: string, who: { brand: string } | { user: string }) {
+  const mine = "brand" in who ? "brand_id = $2" : "user_id = $2", key = "brand" in who ? who.brand : who.user;
+  const [at] = await q(c, `select click_id from orders where id = $1 and ${mine}`, [id, key]);
+  if (!at) throw notFound("We can’t find that order.");
+  await lockVisit(c, at.click_id);
+  await c.query("select 1 from missing_orders where click_id = $1 order by id for update", [at.click_id]);
+  const [o] = await q(c, `select o.*, b.name brand, k.code, o.created_at < now() - make_interval(days => $2) as late,
+      (select m.status from missing_orders m where m.click_id = o.click_id order by m.created_at desc limit 1) report
+    from orders o join brands b on b.id = o.brand_id join clicks k on k.id = o.click_id where o.id = $1 for update of o`, [id, LATE_DAYS]);
+  const [v] = await q(c, "select id, external_id, status, amount_paise, refunded_paise, checked_at from conversions where click_id = $1 order by created_at desc limit 1", [o.click_id]);
+  return { ...o, sale: v ?? null, asking: ["open", "escalated"].includes(o.report) };
+}
+const TEAM_IS_ON_IT = () => conflict("reported", "This order is being checked. We’ll tell you what we decide.");
+
+/** The customer typed in their bill. Nothing is earned until the seller says they have the money. */
+export async function placeOrder(user: { id: string; isMember: boolean }, placeCode: string, i: { offerId: string; amountPaise: number; key: string; ref?: string }): Promise<{ id: string }> {
+  return tx(async (c) => {
+    await c.query("select pg_advisory_xact_lock(hashtextextended($1, 11))", [user.id]);
+    const [old] = await q(c, "select o.id, o.amount_paise, p.code from orders o join places p on p.id = o.place_id where o.user_id = $1 and o.key = $2", [user.id, i.key]);
+    if (old) {
+      if (old.amount_paise !== i.amountPaise || old.code !== placeCode) throw conflict("key_reused", "That request was already used for a different order.");
+      return { id: old.id };
+    }
+    const [p] = await q(c, `select p.id, p.brand_id, b.owner_id, b.name, ${WORKS_FOR("b.id", "$2::uuid")} works from places p join brands b on b.id = p.brand_id join offers o on o.brand_id = b.id and o.id = $3 where p.code = $1 and p.active and b.kind = 'startup'`, [placeCode, user.id, i.offerId]);
+    if (!p) throw notFound("This offer has ended, or this code isn’t in use any more.");
+    if (p.owner_id === user.id || p.works) throw conflict("own_brand", `You sell for ${p.name}, so you can’t earn cashback there.`);
+    for (const gone of await q(c, "update orders set status = 'expired' where brand_id = $1 and user_id = $2 and status = 'waiting' and expires_at <= now() returning id", [p.brand_id, user.id])) await note(c, gone.id, null, "expired");
+    const [w] = await q(c, "select id from orders where brand_id = $1 and user_id = $2 and status = 'waiting'", [p.brand_id, user.id]);
+    if (w) throw conflict("waiting", `You already have an order waiting at ${p.name}. Finish or cancel it first.`);
+    const { o: offer, id: clickId } = await openVisit(c, i.offerId, user, i.ref, { inPerson: true });
+    // Bills already waiting here will need the startup's money too. One at a time, so two people can't both be promised the last of it.
+    await c.query("select pg_advisory_xact_lock(hashtextextended($1, 37))", [p.brand_id]);
+    const [k] = await q(c, "select user_bps + sharer_bps + platform_bps bps, order_cap_paise cap from clicks where id = $1", [clickId]), need = Math.floor((Math.min(i.amountPaise, k.cap) * k.bps) / 10_000);
+    const [w2] = await q(c, "select coalesce(sum(least(o.amount_paise, k.order_cap_paise) * (k.user_bps + k.sharer_bps + k.platform_bps) / 10000), 0)::bigint n from orders o join clicks k on k.id = o.click_id where o.brand_id = $1 and o.status = 'waiting' and o.expires_at > now()", [p.brand_id]);
+    if (need > offer.room - w2.n) throw conflict("no_room", `${p.name} can’t cover cashback on another order right now. Try again in a few minutes, or pay as usual without it.`);
+    const code = await giveCode(c, clickId);
+    const [o] = await q(c, "insert into orders (brand_id, place_id, user_id, click_id, key, amount_paise, expires_at) values ($1,$2,$3,$4,$5,$6, now() + make_interval(hours => $7)) returning id", [p.brand_id, p.id, user.id, clickId, i.key, i.amountPaise, WAIT_HOURS]);
+    await note(c, o.id, user.id, "placed", { amountPaise: i.amountPaise });
+    // Whoever is at the stall needs to see it, not only the owner.
+    for (const s of await q(c, "select owner_id id from brands where id = $1 and owner_id is not null union select user_id from brand_members where brand_id = $1 and user_id is not null", [p.brand_id]))
+      await emit(c, "order.placed", `${o.id}:${s.id}`, s.id, { brand: p.name, paise: i.amountPaise, code });
+    return { id: o.id };
+  });
+}
+/** "I've paid." It helps the seller look the payment up. It never earns anything by itself. */
+export async function claimPaid(userId: string, id: string, p: { method: "cash" | "upi"; paymentRef?: string }) {
+  try {
+    await tx(async (c) => {
+      const o = await take(c, id, { user: userId }), ref = p.method === "upi" ? p.paymentRef ?? null : null;
+      if (o.sale) return;
+      if (!["waiting", "expired"].includes(o.status)) throw conflict("closed", "This order is closed.");
+      if (o.asking) throw TEAM_IS_ON_IT();
+      if (o.payment === "claimed" && o.method === p.method && o.payment_ref === ref) return;
+      await c.query("update orders set payment = 'claimed', method = $2, payment_ref = $3 where id = $1", [id, p.method, ref]);
+      await note(c, id, userId, "paid", { method: p.method });
+    });
+  } catch (e: any) { if (e.code === "23505") throw conflict("ref_used", "That payment reference is already on another order."); throw e; }
+}
+export async function cancelOrder(userId: string, id: string) {
+  await tx(async (c) => {
+    const o = await take(c, id, { user: userId });
+    if (o.status === "cancelled") return;
+    if (o.sale) throw conflict("accepted", "The seller already confirmed this order. Ask them to mark it returned.");
+    if (o.asking) throw TEAM_IS_ON_IT();
+    if (!["waiting", "expired"].includes(o.status)) throw conflict("closed", "This order is closed.");
+    await c.query("update orders set status = 'cancelled', payment = 'none', offered_paise = null, offered_by = null, decided_at = now() where id = $1", [id]);
+    await note(c, id, userId, "cancelled");
+  });
+}
+/** The one place an in-person order becomes a sale. At a counter, one yes means accepted, paid and handed over. */
+async function accept(c: PoolClient, o: any, amountPaise: number, seller: string) {
+  await refIsFree(c, o.id);
+  const r = await recordOrder(o.brand_id, { clickId: o.click_id, orderId: o.code, amountPaise }, { source: "place", asOf: o.created_at, c });
+  await c.query("update orders set status = 'accepted', payment = 'received', handover = 'done', amount_paise = $2, offered_paise = null, offered_by = null, reason = null, decided_at = now() where id = $1", [o.id, amountPaise]);
+  await did(c, o.brand_id, seller, "sale.added", r.id);
+}
+/** The seller has the money. If they got a different amount, the customer has to agree first. */
+export async function confirmOrder(brandId: string, seller: string, id: string, amountPaise: number): Promise<{ status: "accepted" | "asked" }> {
+  return tx(async (c) => {
+    const o = await take(c, id, { brand: brandId });
+    if (o.user_id === seller) throw conflict("own_code", "That’s your own order. Ask someone else on your team to confirm it.");
+    if (o.sale) {
+      if (o.sale.status === "reversed") throw conflict("returned", "This order was marked as returned. Ask your customer to make a new one.");
+      if (o.sale.amount_paise !== amountPaise) throw conflict("order_mismatch", `This order is already confirmed for ${inr(o.sale.amount_paise)}.`);
+      return { status: "accepted" };
+    }
+    if (o.status === "cancelled") throw conflict("cancelled", "Your customer cancelled this order. Ask them to make a new one.");
+    if (o.report === "closed") throw conflict("checked", "Our team has already checked this order, so it can’t be confirmed.");
+    if (o.late && !o.asking) throw bad("too_late", `Orders can be confirmed for ${LATE_DAYS} days. This one is older.`);
+    if (amountPaise !== o.amount_paise) {
+      if (o.asking) throw conflict("amount_differs", `Your customer says they paid ${inr(o.amount_paise)}. If that’s wrong, answer No to their report and say why.`);
+      if (o.status === "declined") throw conflict("declined", "You declined this order. Ask your customer to make a new one.");
+      if (o.offered_paise !== amountPaise) {
+        await c.query("update orders set offered_paise = $2, offered_by = $3 where id = $1", [id, amountPaise, seller]);
+        await note(c, id, seller, "amount", { amountPaise });
+        await emit(c, "order.amount", `${id}:${amountPaise}`, o.user_id, { brand: o.brand, paise: amountPaise, said: o.amount_paise, id });
+      }
+      return { status: "asked" };
+    }
+    await accept(c, o, amountPaise, seller);
+    await note(c, id, seller, "confirmed", { amountPaise });
+    return { status: "accepted" };
+  });
+}
+/** The customer agrees with the seller's amount. `amountPaise` is what they saw, in case the seller just changed it again. */
+export async function agreeAmount(userId: string, id: string, amountPaise: number) {
+  await tx(async (c) => {
+    const o = await take(c, id, { user: userId });
+    if (o.sale?.status !== "reversed" && o.sale?.amount_paise === amountPaise) return;
+    if (o.asking) throw TEAM_IS_ON_IT();
+    if (o.sale || o.offered_paise !== amountPaise) throw conflict("amount_changed", "The amount just changed. Check it and try again.");
+    if (o.late) throw bad("too_late", "This order is too old. Report it and we’ll look at it.");
+    await accept(c, o, amountPaise, o.offered_by);
+    await note(c, id, userId, "agreed", { amountPaise });
+  });
+}
+export async function declineOrder(brandId: string, seller: string, id: string, reason: string) {
+  await tx(async (c) => {
+    const o = await take(c, id, { brand: brandId });
+    if (o.status === "declined") return;
+    if (o.sale) throw conflict("accepted", "You already confirmed this order. Mark it as returned instead.");
+    if (o.asking) throw conflict("reported", "Your customer reported this order. Answer their report instead.");
+    if (o.status === "cancelled") throw conflict("cancelled", "Your customer already cancelled this order.");
+    await c.query("update orders set status = 'declined', reason = $2, offered_paise = null, offered_by = null, decided_at = now() where id = $1", [id, reason]);
+    await note(c, id, seller, "declined", { reason });
+    await emit(c, "order.declined", id, o.user_id, { brand: o.brand, why: reason, id });
+  });
+}
+/** All of it came back, or part of the money. `key` makes a repeated tap count once. */
+export async function returnOrder(brandId: string, seller: string, id: string, r: { key: string; amountPaise?: number }): Promise<{ status: string }> {
+  return tx(async (c) => {
+    const o = await take(c, id, { brand: brandId }), v = o.sale;
+    if (!v) throw conflict("not_accepted", "You haven’t confirmed this order, so there’s nothing to return.");
+    if (v.status === "reversed") return { status: "reversed" };
+    if (r.amountPaise === undefined) {
+      await reverseOrder(brandId, v.external_id, { c });
+      await note(c, id, seller, "returned"); await did(c, brandId, seller, "sale.returned", v.id);
+      return { status: "reversed" };
+    }
+    const refundId = `place:${r.key}`;
+    const [done] = await q(c, "select conversion_id, amount_paise from refunds where brand_id = $1 and refund_id = $2", [brandId, refundId]);
+    if (done) {
+      if (done.conversion_id !== v.id || done.amount_paise !== r.amountPaise) throw conflict("key_reused", "That request was already used for a different return.");
+      return { status: v.status };
+    }
+    if (v.checked_at) throw conflict("checked", "Our team has checked this order, so it can’t be changed here. Write to us if something is wrong.");
+    const left = v.amount_paise - v.refunded_paise;
+    if (r.amountPaise > left) throw bad("amountPaise", `They only have ${inr(left)} left on this order.`);
+    const { status } = await refundOrder(brandId, { orderId: v.external_id, refundId, amountPaise: r.amountPaise }, { c }), all = status === "reversed";
+    await note(c, id, seller, all ? "returned" : "refunded", { amountPaise: r.amountPaise });
+    if (all) await did(c, brandId, seller, "sale.returned", v.id);
+    return { status };
+  });
+}
+export async function expireOrders(limit = 200): Promise<number> {
+  return tx(async (c) => {
+    const rows = await q(c, "update orders set status = 'expired' where id in (select id from orders where status = 'waiting' and expires_at <= now() order by expires_at limit $1 for update skip locked) returning id", [limit]);
+    for (const o of rows) await note(c, o.id, null, "expired");
+    return rows.length;
+  });
+}
+
+const LIST = `select o.*, o.expires_at <= now() and o.status = 'waiting' as timed_out, o.created_at < now() - make_interval(days => ${LATE_DAYS}) as late, o.created_at < now() - make_interval(mins => ${PATIENCE_MINUTES}) as patient, p.name place, b.name brand, b.slug, k.code, k.reward, k.user_bps, k.sharer_bps, k.platform_bps, k.order_cap_paise,
+    v.status sale, v.amount_paise sold, v.cashback_paise, v.sharer_paise, v.platform_paise, v.refunded_paise, v.confirm_at, m.status report, m.reason said, n.number,
+    (select coalesce(u.email, u.phone, 'Deleted account') from order_events e join users u on u.id = e.actor_id where e.order_id = o.id and e.what in ('confirmed','amount') order by e.id desc limit 1) seller,
+    v.id is null and exists (select 1 from conversions t where t.brand_id = o.brand_id and t.user_id = o.user_id and t.status <> 'reversed' and t.created_at > now() - interval '1 day' and t.amount_paise between o.amount_paise * 0.7 and o.amount_paise * 1.3) as alike
+  from orders o join places p on p.id = o.place_id join brands b on b.id = o.brand_id join clicks k on k.id = o.click_id
+  left join lateral (select * from conversions where click_id = o.click_id order by created_at desc limit 1) v on true
+  left join lateral (select status, reason from missing_orders where click_id = o.click_id order by created_at desc limit 1) m on true
+  left join customers n on n.brand_id = o.brand_id and n.user_id = o.user_id`;
+/** Order, payment, handover and cashback are told apart, and returns and checks are read from where they're decided. */
+function shape(r: any): PlaceOrder {
+  const checking = ["open", "escalated"].includes(r.report), back = r.sale === "reversed", s = r.sale ? { cashback: r.cashback_paise } : splitOrder(r.offered_paise ?? r.amount_paise, { reward: r.reward, userBps: r.user_bps, sharerBps: r.sharer_bps, platformBps: r.platform_bps, orderCapPaise: r.order_cap_paise });
+  const status = r.sale ? "accepted" : r.timed_out ? "expired" : r.status, open = !r.sale && ["waiting", "expired"].includes(status);
+  return { id: r.id, code: r.code, place: r.place, amountPaise: r.sold ?? r.amount_paise, offeredPaise: r.offered_paise, status,
+    payment: checking ? "checking" : back ? "returned" : r.sale ? "received" : r.payment, handover: back ? "returned" : r.sale ? "done" : r.handover, refundedPaise: r.refunded_paise ?? 0,
+    method: r.method, paymentRef: r.payment_ref, reason: r.said ?? r.reason, createdAt: r.created_at, expiresAt: r.expires_at,
+    cashback: { status: r.sale ?? "none", paise: s.cashback, unlocksAt: r.sale ? r.confirm_at : null }, report: r.report ?? null,
+    can: { confirm: open && !r.late || !r.sale && checking, cancel: open && !checking, agree: open && !checking && !r.late && r.offered_paise !== null, report: !r.sale && (r.report === "declined" || !r.report && status !== "cancelled" && (status !== "waiting" || r.offered_paise !== null || r.patient)), return: r.sale === "pending" } };
+}
+export const myOrders = async (userId: string, id?: string) => (await q(pool, `${LIST} where o.user_id = $1 and ($2::uuid is null or o.id = $2) order by o.created_at desc limit 50`, [userId, id ?? null])).map((r) => ({ ...shape(r), brandName: r.brand as string, brandSlug: r.slug as string }));
+/** Waiting ones first, oldest on top: that person is standing at the counter. */
+export async function salesOrders(brandId: string, owner: boolean) {
+  const rows = await q(pool, `${LIST} where o.brand_id = $1 order by (o.status = 'waiting' and o.expires_at > now()) desc, case when o.status = 'waiting' and o.expires_at > now() then o.created_at end, o.created_at desc limit 50`, [brandId]);
+  return rows.map((r) => {
+    const cost = r.sale === "reversed" ? 0 : r.sale ? r.cashback_paise + r.sharer_paise + r.platform_paise : splitOrder(r.offered_paise ?? r.amount_paise, { reward: r.reward, userBps: r.user_bps, sharerBps: r.sharer_bps, platformBps: r.platform_bps, orderCapPaise: r.order_cap_paise }).cost;
+    const { cashback: _, ...o } = shape(r);
+    return { ...o, customer: r.number as number | null, similar: r.alike as boolean, costPaise: owner ? cost as number : null, by: owner ? r.seller as string | null : null };
+  });
+}

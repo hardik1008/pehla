@@ -14,7 +14,8 @@ services:
   migrate:
     image: cashvapas-api
     env_file: .env
-    environment: &api { DATABASE_URL: "postgres://cashvapas:${DB_PASSWORD}@db:5432/cashvapas", WEB_ORIGIN: "https://${DOMAIN:?set DOMAIN}", ADMIN_ORIGIN: "https://admin.${DOMAIN}", TRUST_PROXY_HOPS: "2" }
+    # Updates run as the owner. The app itself signs in as cashvapas_app, which can't change tables or rewrite the books.
+    environment: { DATABASE_URL: "postgres://cashvapas:${DB_PASSWORD}@db:5432/cashvapas", APP_DATABASE_URL: "postgres://cashvapas_app:${APP_DB_PASSWORD:?set APP_DB_PASSWORD}@db:5432/cashvapas", WEB_ORIGIN: "https://${DOMAIN:?set DOMAIN}", ADMIN_ORIGIN: "https://admin.${DOMAIN}", BUSINESS_ORIGIN: "https://business.${DOMAIN}" }
     command: ["node", "dist/migrate.js"]
     depends_on: { db: { condition: service_healthy } }
   api:
@@ -22,7 +23,7 @@ services:
     image: cashvapas-api
     build: { context: .., dockerfile: apps/api/Dockerfile }
     env_file: .env
-    environment: *api
+    environment: { DATABASE_URL: "postgres://cashvapas_app:${APP_DB_PASSWORD}@db:5432/cashvapas", WEB_ORIGIN: "https://${DOMAIN:?set DOMAIN}", ADMIN_ORIGIN: "https://admin.${DOMAIN}", BUSINESS_ORIGIN: "https://business.${DOMAIN}", TRUST_PROXY_HOPS: "2" }
     depends_on: { migrate: { condition: service_completed_successfully } }
     stop_grace_period: 30s
     healthcheck: { test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4000/readyz').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"], interval: 5s, timeout: 5s, retries: 12 }
@@ -32,7 +33,7 @@ services:
     build:
       context: ..
       dockerfile: apps/web/Dockerfile
-      args: { API_URL: "http://api:4000", SITE_URL: "https://${DOMAIN}", NEXT_PUBLIC_SUPPORT_EMAIL: "${SUPPORT_EMAIL:?set SUPPORT_EMAIL}" }
+      args: { API_URL: "http://api:4000", SITE_URL: "https://${DOMAIN}", NEXT_PUBLIC_BUSINESS_URL: "https://business.${DOMAIN}", NEXT_PUBLIC_SUPPORT_EMAIL: "${SUPPORT_EMAIL:?set SUPPORT_EMAIL}" }
     environment: { INTERNAL_KEY: "${INTERNAL_KEY:?set INTERNAL_KEY}", COMPANY_NAME: "${COMPANY_NAME:-}", COMPANY_ADDRESS: "${COMPANY_ADDRESS:-}", GRIEVANCE_NAME: "${GRIEVANCE_NAME:-}", GRIEVANCE_EMAIL: "${GRIEVANCE_EMAIL:-}", LEGAL_REVIEWED: "${LEGAL_REVIEWED:-}" }
     depends_on: { api: { condition: service_healthy } }
   admin:
@@ -43,13 +44,21 @@ services:
       dockerfile: apps/admin/Dockerfile
       args: { API_URL: "http://api:4000", NEXT_PUBLIC_SITE_URL: "https://${DOMAIN}" }
     depends_on: { api: { condition: service_healthy } }
+  business:
+    <<: *app
+    image: cashvapas-business
+    build:
+      context: ..
+      dockerfile: apps/business/Dockerfile
+      args: { API_URL: "http://api:4000", NEXT_PUBLIC_SITE_URL: "https://${DOMAIN}", NEXT_PUBLIC_SUPPORT_EMAIL: "${SUPPORT_EMAIL:?set SUPPORT_EMAIL}" }
+    depends_on: { api: { condition: service_healthy } }
   proxy:
     <<: *app
     image: caddy:2
     environment: { DOMAIN: "${DOMAIN}", TLS: "${TLS:-}" }
     ports: ["${HTTP_PORT:-80}:80", "${HTTPS_PORT:-443}:443"]
     volumes: ["./caddy:/etc/caddy:ro", "caddy:/data"]
-    depends_on: [web, admin]
+    depends_on: [web, admin, business]
   backup:
     <<: *app
     image: postgres:17
@@ -57,4 +66,13 @@ services:
     volumes: ["./backup.sh:/backup.sh:ro", "${BACKUP_DIR:-./backups}:/backups"]
     entrypoint: ["bash", "/backup.sh"]
     depends_on: { migrate: { condition: service_completed_successfully } }
+  # Encrypted copies somewhere else. Starts once deploy/offsite.env exists. It has its own file so it never holds the site's passwords.
+  offsite:
+    <<: *app
+    profiles: [offsite]
+    image: rclone/rclone:1
+    env_file: [{ path: offsite.env, required: false }]
+    volumes: ["./offsite.sh:/offsite.sh:ro", "${BACKUP_DIR:-./backups}:/backups"]
+    entrypoint: ["sh", "/offsite.sh"]
+    depends_on: [backup]
 volumes: { db: {}, caddy: {} }

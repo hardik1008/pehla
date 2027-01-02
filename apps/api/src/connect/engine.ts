@@ -170,9 +170,9 @@ export async function checkHealth(look = checkLink, limit = 20): Promise<number>
 /** Chance of this many visits with no order, given how this store usually sells, is under 1 in 20,000. */
 async function isSilent(brandId: string): Promise<boolean> {
   const [s] = await q(pool, `with last as (select last_order_at t from connections where brand_id = $1),
-      past as (select count(*) n from clicks, last where brand_id = $1 and not is_test and user_id is not null and created_at between t - interval '90 days' and t),
-      sold as (select count(*) n from conversions, last where brand_id = $1 and created_at between t - interval '90 days' and t),
-      since as (select count(*) n from clicks, last where brand_id = $1 and not is_test and user_id is not null and created_at > t and created_at < now() - interval '2 hours')
+      past as (select count(*) n from clicks, last where brand_id = $1 and not is_test and not in_person and user_id is not null and created_at between t - interval '90 days' and t),
+      sold as (select count(*) n from conversions v join clicks k on k.id = v.click_id and not k.in_person, last where v.brand_id = $1 and v.created_at between t - interval '90 days' and t),
+      since as (select count(*) n from clicks, last where brand_id = $1 and not is_test and not in_person and user_id is not null and created_at > t and created_at < now() - interval '2 hours')
     select past.n past, sold.n sold, since.n since from past, sold, since`, [brandId]);
   // Visits × usual order rate = orders we'd expect. Zero when ten are expected is e^-10.
   return s.sold >= 10 && s.past > 0 && (s.since * Math.min(1, s.sold / s.past)) >= 10;
