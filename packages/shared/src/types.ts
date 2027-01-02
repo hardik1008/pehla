@@ -122,12 +122,10 @@ export type Studio = {
   daily: { day: string; clicks: number; orders: number; salesPaise: number }[];
 };
 /** Something on sale elsewhere that the team picked. `store` is set when the same shop is here too, and `tracked` means the deal itself counts as a visit to it. */
-export type Deal = { id: string; title: string; url: string; host: string; pricePaise: number | null; wasPaise: number | null; code: string | null; postedAt: string; endsAt: string | null; channel: string | null; postUrl: string | null; store: { slug: string; name: string; reward: Reward; bps: number; tracked: boolean } | null };
+export type Deal = { id: string; title: string; url: string; host: string; pricePaise: number | null; wasPaise: number | null; code: string | null; postedAt: string; endsAt: string | null; store: { slug: string; name: string; reward: Reward; bps: number; tracked: boolean } | null };
 export type AdminDeals = {
-  bot: { on: boolean; username: string | null };
-  channels: { id: string; title: string; username: string | null; status: "waiting" | "on" | "off" | "gone"; lastPostAt: string | null; live: number }[];
   /** `link` says whether we could follow the link to the shop. Send `rev` back, so an edit in between isn't missed. */
-  deals: (Deal & { body: string; link: "new" | "ok" | "unknown"; status: "review" | "live"; rev: number; edited: boolean })[];
+  deals: (Deal & { body: string; link: "new" | "ok" | "unknown"; status: "review" | "live"; rev: number })[];
 };
 export type AdminQueue = {
   deals: number;

@@ -7,7 +7,7 @@ import { useSession } from "./session";
 import { Button, color, Input, Problem, Text } from "./ui";
 export const PhoneField = ({ value, onChange, agree, setAgree, submit }: { value: string; onChange: (v: string) => void; agree: boolean; setAgree: (v: boolean) => void; submit: () => void }) => <><Input label="10-digit mobile number" value={value} onChangeText={onChange} keyboardType="phone-pad" textContentType="telephoneNumber" autoComplete="tel" maxLength={16} onSubmitEditing={submit} />
   <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}><Text style={{ flex: 1 }}>Send me cashback, withdrawal and drop updates from Cashvapas on WhatsApp. I can stop any time.</Text><Switch accessibilityLabel="WhatsApp updates" value={agree} onValueChange={setAgree} trackColor={{ true: color.good, false: color.line }} /></View></>;
-/** Phone, email, WhatsApp updates and other devices, for the You tab. */
+/** Phone, email, WhatsApp updates and other devices, for the Profile tab. */
 export function Identity() {
   const { user, setUser, phoneLogin } = useSession(), guard = useConfirm(), [adding, setAdding] = useState<"phone" | "email">(), [value, setValue] = useState(""), [agree, setAgree] = useState(false), [sent, setSent] = useState<CodeSent>(), [code, setCode] = useState(""), [busy, setBusy] = useState(false), [error, setError] = useState(""), [msg, setMsg] = useState("");
   if (!user) return null;

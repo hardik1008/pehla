@@ -104,7 +104,7 @@ No database records are deleted by this work. Any cleanup of a real database nee
 ## Order of work
 
 1. **Business app** on today's features. *Done.*
-2. **Customer home, navigation and explore.** *Done on the web. The phone app has the new picture, and keeps its own tabs and search for now.*
+2. **Customer home, navigation and explore.** *Done on the web. The phone app has the same pages with its own four tabs: Discover, Backed, Wallet and Profile.*
 3. **Customer business page, rewards and profile.** *Done.*
 4. **Business profile editing and verification.** *Done. New names and links wait for our team, and each check we made is recorded and shown. We keep no copies of ID documents. Team access is done, for the startup and for our own team. See [three apps](THREE-APPS.md).*
 5. **Order engine, QR codes and staff sales.** [Design approved](ORDERS-DESIGN.md). *Done in all three apps. A trial at one or two real stalls is next.*

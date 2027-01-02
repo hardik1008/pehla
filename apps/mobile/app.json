@@ -28,6 +28,14 @@
       "expo-font",
       "expo-web-browser",
       [
+        "expo-camera",
+        {
+          "cameraPermission": "Cashvapas uses the camera to read the QR code at a stall. It doesn't take or keep pictures.",
+          "microphonePermission": false,
+          "recordAudioAndroid": false
+        }
+      ],
+      [
         "expo-splash-screen",
         {
           "backgroundColor": "#d92f1c",

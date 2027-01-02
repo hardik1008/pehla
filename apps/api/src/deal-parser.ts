@@ -1,4 +1,4 @@
-/** Works out what a channel post is selling, by plain rules. The team sees the original next to the result and can correct it. */
+/** Works out what a pasted message is selling, by plain rules. The team sees the original next to the result and can correct it. */
 export type Parsed = { title: string; url: string; host: string; pricePaise: number | null; wasPaise: number | null; code: string | null; body: string };
 type Entity = { type: string; offset: number; length: number; url?: string };
 type Input = { text: string; entities?: Entity[]; buttons?: string[] };

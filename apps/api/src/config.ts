@@ -32,7 +32,6 @@ const Env = z.object({
   PLATFORM_FEE_BPS: z.coerce.number().int().min(0).max(2000).default(200),
   PROMO_DAY_PAISE: z.coerce.number().int().min(100).default(300_00), PROMO_PLACES: z.coerce.number().int().min(0).max(4).default(2),
   REVIEW_FROM_PAISE: z.coerce.number().int().default(5_000_00),
-  TELEGRAM_BOT_TOKEN: z.string().regex(/^\d+:[\w-]{30,}$/, "TELEGRAM_BOT_TOKEN should look like 123456:ABC..., as @BotFather gave it").optional(), TELEGRAM_URL: z.string().default("https://api.telegram.org"),
   ALERT_WEBHOOK: z.url().optional(),
   INTERNAL_KEY: z.string().min(16).optional(),
   REDIS_URL: z.string().optional(),
@@ -52,7 +51,6 @@ if (env.WHATSAPP_TOKEN && !(env.WHATSAPP_PHONE_ID && env.WHATSAPP_APP_SECRET && 
 if (env.RAZORPAY_KEY_ID && !(env.RAZORPAY_KEY_SECRET && env.RAZORPAY_WEBHOOK_SECRET.length)) throw new Error("Razorpay needs RAZORPAY_KEY_SECRET and RAZORPAY_WEBHOOK_SECRET too");
 if (env.RAZORPAYX_ACCOUNT && !env.RAZORPAY_KEY_ID) throw new Error("RAZORPAYX_ACCOUNT needs RAZORPAY_KEY_ID too");
 if (isProd && env.RAZORPAY_URL !== "https://api.razorpay.com") throw new Error("RAZORPAY_URL is only for tests");
-if (isProd && env.TELEGRAM_URL !== "https://api.telegram.org") throw new Error("TELEGRAM_URL is only for tests");
 if (isProd && env.RAZORPAY_KEY_ID?.startsWith("rzp_test_") && env.WEB_ORIGIN !== "http://localhost:3000") console.warn("Razorpay is in test mode: top-ups and withdrawals are not real money");
 const key32 = (s: string, name: string) => { const k = Buffer.from(s, "base64"); if (k.length !== 32) throw new Error(`${name} must be 32 bytes, base64 encoded`); return k; };
 const key = Buffer.from(env.APP_KEY || Buffer.alloc(32, "dev-only-key").toString("base64"), "base64");

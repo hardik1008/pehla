@@ -10,7 +10,7 @@ import { beat, matchBankDays } from "./safety";
 import { askChatBuyers, settleOverdue, watchSellers } from "./missing";
 import { expireOrders } from "./place-orders";
 import { confirmDue } from "./rewards";
-import { followLinks, readTelegram, tidyDeals } from "./telegram";
+import { followLinks, tidyDeals } from "./deal-links";
 
 /** Ranking: orders count far more than clicks, and new offers get a lift that fades over two weeks. */
 export async function refreshScores() {
@@ -47,7 +47,7 @@ export const JOBS: [name: string, everySeconds: number, run: () => Promise<unkno
   ["whatsapp", 5, drain(() => deliverWhatsapp())], ["push", 1, drain(() => deliverPush())], ["push receipts", 300, () => checkReceipts()],
   ["store health", 60, drain(() => checkHealth())], ["missing orders", 60, drain(() => settleOverdue())], ["ask chat buyers", 600, drain(() => askChatBuyers())],
   ["unconfirmed orders", 30, drain(() => expireOrders())], ["release cashback", 30, drain(confirmDue)], ["send withdrawals", 10, drain(() => sendPayouts())], ["check withdrawals", 300, checkPayouts], ["check top-ups", 60, checkTopups],
-  ["alerts", 30, () => sendAlerts()], ["self check", 300, selfCheck], ["watch sellers", 3600, watchSellers], ["check the books", 3600, checkBooks], ["bank match", 1800, matchBankDays], ["tell the watcher", 60, ping], ["Telegram deals", 20, drain(readTelegram)], ["deal links", 20, drain(followLinks)], ["tidy deals", 600, tidyDeals], ["ranking", 300, refreshScores], ["tidy", 3600, tidy],
+  ["alerts", 30, () => sendAlerts()], ["self check", 300, selfCheck], ["watch sellers", 3600, watchSellers], ["check the books", 3600, checkBooks], ["bank match", 1800, matchBankDays], ["tell the watcher", 60, ping], ["deal links", 20, drain(followLinks)], ["tidy deals", 600, tidyDeals], ["ranking", 300, refreshScores], ["tidy", 3600, tidy],
 ];
 /** Each job has its own loop, so a slow or failing one never holds up the rest. */
 export function startWorker(log: { error: (o: unknown, m: string) => void }) {

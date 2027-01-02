@@ -42,16 +42,16 @@ node e2e/stress.mjs    # awful content, tiny screens, double taps, a failing ser
 node e2e/smoke.mjs     # shopper and founder pages
 node e2e/onboard.mjs   # a new startup from sign-up to refund, plus the admin app
 node e2e/startups.mjs  # a startup the team adds, until shoppers see it
-node e2e/deals.mjs     # Telegram deals, see docs/TELEGRAM.md
+node e2e/deals.mjs     # deals the team adds by hand
 node e2e/stores.mjs    # Amazon and Flipkart, tracked deals, points and gift cards
 node e2e/access.mjs    # roles: one sale seen from all three apps, and who is kept out
 node e2e/auth.mjs      # phone codes and passkeys
 node e2e/push.mjs      # browser notifications
 node e2e/money.mjs     # top-ups, sponsored places and withdrawals, see docs/PAYMENTS.md
-(cd apps/mobile && npx expo export -p web --output-dir ../../.mobile-preview) && node e2e/mobile.mjs
+(cd apps/mobile && npx expo export -p web --output-dir ../../.mobile-preview) && node e2e/mobile.mjs && node e2e/mobile-stall.mjs
 ```
 
 ## Put it online
 `./deploy/start.sh` runs everything on one server and prints what is still missing for a public launch. Start with the [launch and funding plan](docs/LAUNCH-PLAN.md), then read [putting it online](docs/DEPLOY.md), [real money](docs/PAYMENTS.md) and [app stores](docs/APP-STORES.md).
 
-Also see [architecture](docs/ARCHITECTURE.md), [the three apps and who can do what](docs/THREE-APPS.md), [store integration](docs/INTEGRATION.md), [push setup](docs/PUSH.md), [WhatsApp setup](docs/WHATSAPP.md), [deals from Telegram](docs/TELEGRAM.md), [big stores](docs/BIG-STORES.md), [comparison with CashKaro](docs/COMPARISON.md) and the [prompt pack](docs/PROMPTS.md).
+Also see [architecture](docs/ARCHITECTURE.md), [the three apps and who can do what](docs/THREE-APPS.md), [store integration](docs/INTEGRATION.md), [push setup](docs/PUSH.md), [WhatsApp setup](docs/WHATSAPP.md), [big stores](docs/BIG-STORES.md), [comparison with CashKaro](docs/COMPARISON.md) and the [prompt pack](docs/PROMPTS.md).

@@ -76,7 +76,6 @@ export function createClient({ baseUrl, headers, fetch: f = fetch }: Options) {
     deals: () => call<{ deals: Deal[] }>("GET", "/v1/deals"),
     visitDeal: (id: string) => call<Visit>("POST", `/v1/deals/${id}/visit`, {}),
     adminDeals: () => call<AdminDeals>("GET", "/v1/admin/deals"),
-    adminDealChannel: (id: string, on: boolean) => call("POST", `/v1/admin/deal-channels/${id}`, { on }),
     adminDealPaste: (text: string) => call<{ id: string }>("POST", "/v1/admin/deals", { text }),
     adminDealPublish: (id: string, d: { rev: number; title: string; url: string; pricePaise: number | null; wasPaise: number | null; code: string | null; days: number }) => call("POST", `/v1/admin/deals/${id}/publish`, d),
     adminDealRemove: (id: string) => call("POST", `/v1/admin/deals/${id}/remove`, {}),

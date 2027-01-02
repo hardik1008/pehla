@@ -30,7 +30,7 @@ try {
     await p.getByRole("button", { name: /^Humm Audio/ }).filter({ hasText: "Report" }).click(); await p.getByLabel("Order number").fill("HA-77"); await p.getByLabel(/What you paid/).fill("5999"); await p.getByRole("button", { name: "Report it" }).click(); await see(/Waiting for the startup/);
   }
   await tab("Backed"); await see("Startups you backed"); if (!email) await p.getByRole("link", { name: /Humm Audio/ }).filter({ visible: true }).first().waitFor(); await shot("m6-backed");
-  await tab("You"); await see("Hear it first"); await shot("m7-you");
+  await tab("Profile"); await see("Account settings"); await shot("m7-you"); await p.getByRole("button", { name: /Updates/ }).click(); await see("Hear it first"); await p.goBack(); await see("Account settings");
   if (!email) { await p.getByText("Delete your account").click(); await p.getByRole("button", { name: "Delete my account" }).click(); await see("Your account is deleted"); await p.getByRole("button", { name: "Done" }).click(); await tab("Wallet"); await see("Sign in to see what you’ve earned"); }
   if (errors.length) throw new Error(errors.join("; "));
   console.log("mobile journey ok");

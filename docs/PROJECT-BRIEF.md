@@ -123,10 +123,10 @@ From our financial model's Base version. **Every input is an assumption**, not a
 - Withdrawals with a pause-all switch, gift cards, deals, campuses, people, reviews, growth figures, monthly files for the accountant, activity log
 
 ### Mobile app (iOS and Android)
-Browse, startup pages, deals, wallet, sign-in, sharing and notifications. It has been checked only as a browser preview, never on a real phone or in a store.
+Everything a shopper can do on the website except passkeys: startups and what they sell, buying at a stall by scanning its QR code in the app, stall orders, wallet, sharing rewards, updates, messages to our team and deals. Founders open the business app in the browser. A phone’s own camera opens our codes on the website, not in the app, until the domain is set up for app links. The app has been checked only as a browser preview, never on a real phone or in a store.
 
-### Deals from Telegram
-A bot reads channels it was added to and puts posts with shop links in front of our team. Each deal goes live only after someone presses Publish. Only a channel's admin can add the bot. We chose not to copy from other people's channels without permission. No channel is connected yet.
+### Deals from other shops
+Our team pastes a message with a shop link into the admin app. We pick out the name, price and coupon and follow the link, and the deal goes live only after someone presses Publish. Reading deals from Telegram was dropped in January 2027.
 
 ### Big stores
 | Store | Through | Shoppers may get | In the mobile app |
@@ -176,7 +176,6 @@ Deployment to one server with one command, https, daily backups that are checked
 | Expo and browser push | Notifications | Built, needs keys |
 | Shopify, WooCommerce | Order tracking | Built, never tried with a real store |
 | INRDeals, Amazon Associates | Big-store commission | Built, no approved account |
-| Telegram bot | Deals | Built, no channel connected |
 
 ## 9. What's not done
 
@@ -186,7 +185,7 @@ Deployment to one server with one command, https, daily backups that are checked
 - One-click Shopify app and WooCommerce plugin (founders set up webhooks by hand)
 - Passkeys in the mobile app, browser extension, creator programme, campus leaderboards
 - Automatic gift card buying
-- Publishing Telegram deals without a person checking them
+- Collecting deals automatically (our team adds each one)
 - Changing a startup's owner email after it's added
 - Deeper fraud scoring (basic checks exist)
 

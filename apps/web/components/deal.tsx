@@ -6,7 +6,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { Leave } from "./leave";
-/** Something on sale at another shop. It says whose post it was, where the link goes, and promises cashback only when the link itself counts. */
+/** Something on sale at another shop. It says where the link goes, and promises cashback only when the link itself counts. */
 export function DealCard({ deal: d }: { deal: Deal }) {
   const { who } = useUser(), router = useRouter(), [visit, setVisit] = useState<Visit>(), [busy, setBusy] = useState(false), [error, setError] = useState(""), s = d.store?.tracked ? d.store : null, earns = !!s && s.reward !== "none";
   async function go() {
@@ -22,5 +22,5 @@ export function DealCard({ deal: d }: { deal: Deal }) {
     {d.code && <p>Use code <b className="code2">{d.code}</b></p>}
     {s ? <button className="btn" onClick={go} disabled={busy}>{busy ? "Opening…" : earns ? `Get ${back(s.bps, s.reward)} at ${s.name}` : `See it on ${d.host}`}</button> : <a className="btn" href={d.url} target="_blank" rel="noopener nofollow sponsored">See it on {d.host}</a>}
     {error && <p role="alert" className="error">{error}</p>}
-    <p className="soft">{d.channel && <>From {d.postUrl ? <a href={d.postUrl} target="_blank" rel="noopener nofollow">{d.channel}</a> : d.channel} on Telegram. </>}{s ? (earns ? "We earn a commission and share it with you." : "No cashback here. We may earn a commission.") : d.store ? <>For {d.store.reward === "points" ? "points" : "cashback"}, go through <Link href={`/b/${d.store.slug}`}>{d.store.name}</Link> instead.</> : "No cashback on this one."}</p></li>;
+    <p className="soft">{s ? (earns ? "We earn a commission and share it with you." : "No cashback here. We may earn a commission.") : d.store ? <>For {d.store.reward === "points" ? "points" : "cashback"}, go through <Link href={`/b/${d.store.slug}`}>{d.store.name}</Link> instead.</> : "No cashback on this one."}</p></li>;
 }
