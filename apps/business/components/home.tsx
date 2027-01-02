@@ -31,5 +31,5 @@ export function Home() {
     {!setup && b.status === "approved" && b.customers === 0 && <section className="panel"><h2>You’re ready for your first customer</h2><p>Send this link to people who already buy from you. They get cashback, and you get your first numbered customer.</p><Copy label="Link to your page" value={page} /></section>}
     <dl className="stats"><div><dt>Sales today</dt><dd>{inr(today?.salesPaise ?? 0)}</dd></div><div><dt>Orders today</dt><dd>{today?.orders ?? 0}</dd></div><div><dt>Sales, 30 days</dt><dd>{inr(sum("salesPaise"))}</dd></div><div><dt>Funds left</dt><dd>{inr(b.fundsPaise)}</dd></div></dl>
     {sum("clicks") + sum("orders") > 0 ? <div className="charts"><Bars title="Sales a day" noun="Sales" money data={s.daily.map((d) => ({ label: short(d.day), n: d.salesPaise }))} /><Bars title="Visits a day" noun="visits" data={s.daily.map((d) => ({ label: short(d.day), n: d.clicks }))} /></div>
-      : <section className="panel"><h2>Your last 30 days</h2><p>No visits or sales yet. Charts appear here after your first one.</p></section>}</>;
+      : <section className="panel"><h2>Your last 30 days</h2><p>No visits or sales yet.{b.status === "approved" ? " Share your page to get your first customer." : ""} Charts appear here after your first one.</p></section>}</>;
 }

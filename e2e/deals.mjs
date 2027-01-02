@@ -1,4 +1,5 @@
 // A deal the team adds by hand, from a pasted message to the shop. Needs `pnpm dev` and a seeded database.
+import "./only-here.mjs";
 import { createRequire } from "node:module";
 const { chromium } = createRequire(import.meta.url)("playwright");
 const base = process.env.BASE_URL ?? "http://localhost:3000", admin = process.env.ADMIN_URL ?? "http://localhost:3001", dir = process.argv[2], errors = [], title = `loot ${Date.now() % 1e6}`;

@@ -11,6 +11,8 @@ COPY tsconfig.base.json ./
 COPY packages packages
 COPY apps/business apps/business
 # Everything here is baked in at build time.
+ARG APP_ENV=production
+ENV APP_ENV=$APP_ENV
 ARG API_URL
 ARG NEXT_PUBLIC_SITE_URL
 ARG NEXT_PUBLIC_SUPPORT_EMAIL
@@ -18,7 +20,8 @@ ENV API_URL=$API_URL NEXT_PUBLIC_SITE_URL=$NEXT_PUBLIC_SITE_URL NEXT_PUBLIC_SUPP
 RUN pnpm --filter @cashvapas/business build
 FROM node:22-slim
 WORKDIR /app
-ENV NODE_ENV=production HOSTNAME=0.0.0.0 PORT=3002
+ARG APP_ENV=production
+ENV APP_ENV=$APP_ENV NODE_ENV=production HOSTNAME=0.0.0.0 PORT=3002
 COPY --from=build /app/apps/business/.next/standalone ./
 COPY --from=build /app/apps/business/.next/static apps/business/.next/static
 COPY --from=build /app/apps/business/public apps/business/public

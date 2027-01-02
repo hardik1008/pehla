@@ -138,6 +138,8 @@ Our team pastes a message with a shop link into the admin app. We pick out the n
 Rules were read in December 2026 and can change. Gift cards are bought and sent by hand. Deals at these stores open through our own link, if the store's link can open product pages.
 
 ### Running it
+Development, testing, staging and production are kept apart: each database is labelled, production refuses sample data and test payments, and a report shows what is made up. Nothing is ever deleted to clean up; samples can be hidden and put back. See ENVIRONMENTS.md and METRICS.md.
+
 Deployment to one server with one command, https, daily backups that are checked, a monthly practice restore, encrypted copies elsewhere, restore steps, alerts to the team, and a `launch-check` list. Runs on Windows with a double-click.
 
 ## 8. How it's built
@@ -202,7 +204,7 @@ Deployment to one server with one command, https, daily backups that are checked
 2. Form the company, settle the name, buy a domain.
 3. Open Razorpay, RazorpayX, email and WhatsApp accounts.
 4. Talk to a payments lawyer and a tax adviser.
-5. Let GitHub accept one small file (`ci.yml`), so its automatic checks pass again. The newest code, including "Add a startup", isn't on GitHub yet. The main branch still has the older Pehla version.
+5. Let GitHub accept one small file (`ci.yml`), so its automatic checks pass again. The newest code is on the `windows-start-test` branch. The main branch still has the older Pehla version.
 
 ## 10. The plan
 **Step 1: go online** for people we know: company, domain, Indian server, email, advice, one real ₹500 top-up and ₹100 withdrawal, one real store connected.

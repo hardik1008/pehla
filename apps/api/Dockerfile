@@ -8,7 +8,10 @@ COPY apps/api/package.json apps/api/
 RUN pnpm install --frozen-lockfile --filter @cashvapas/api...
 COPY packages/shared packages/shared
 COPY apps/api apps/api
+ARG APP_ENV=production
 RUN pnpm --filter @cashvapas/api build
+# Only a staging image can add sample data. A production image doesn't contain it at all.
+RUN if [ "$APP_ENV" = staging ]; then pnpm --filter @cashvapas/api build:samples; fi
 FROM node:22-slim
 WORKDIR /app
 ENV NODE_ENV=production

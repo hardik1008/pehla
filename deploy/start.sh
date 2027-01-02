@@ -8,6 +8,11 @@ if [ ! -f .env ]; then
 fi
 # Installed before the app had a database sign-in of its own.
 grep -q '^APP_DB_PASSWORD=.' .env || printf '\n# The app’s own database sign-in\nAPP_DB_PASSWORD=%s\n' "$(openssl rand -hex 24)" >> .env
+# Installed before environments had names. Anything running then was the real one.
+grep -q '^APP_ENV=' .env || printf '\n# Whose data this is: production or staging\nAPP_ENV=production\n' >> .env
+env=$(sed -n 's/^APP_ENV=//p' .env | tail -1 | tr -d '\r')
+case "$env" in production|staging) ;; *) echo "APP_ENV in deploy/.env must be production or staging, not \"$env\"."; exit 1 ;; esac
+echo "Environment: $env"
 grep -q '^TLS=internal' .env && echo "tls internal" > caddy/tls.caddy || rm -f caddy/tls.caddy
 mkdir -p backups
 docker compose build

@@ -6,7 +6,7 @@ import Fastify from "fastify";
 import { Redis } from "ioredis";
 import { ZodError } from "zod";
 import { checkOrigin } from "./auth";
-import { config, isProd } from "./config";
+import { config, isLive } from "./config";
 import { pool } from "./db";
 import { HttpError } from "./errors";
 import { accountRoutes } from "./routes/account";
@@ -88,6 +88,6 @@ export async function buildApp() {
   await app.register(dealRoutes);
   await app.register(adminRoutes);
   await app.register(brandApiRoutes);
-  if (!isProd) await app.register((await import("./routes/dev")).devRoutes);
+  if (!isLive) await app.register((await import("./routes/dev")).devRoutes);
   return app;
 }

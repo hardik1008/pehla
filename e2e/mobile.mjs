@@ -1,5 +1,6 @@
 // The mobile app's main journey, run against its browser preview.
 // First: cd apps/mobile && npx expo export -p web --output-dir ../../.mobile-preview
+import "./only-here.mjs";
 import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import http from "node:http";
 import { createRequire } from "node:module";

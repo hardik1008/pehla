@@ -1,4 +1,5 @@
 // A founder pays in, sponsors an offer, and a shopper's withdrawal sends itself. Needs a seeded database, and the API started against e2e/fake-razorpay.mjs.
+import "./only-here.mjs";
 import { createRequire } from "node:module";
 const { chromium } = createRequire(import.meta.url)("playwright");
 const WEB = process.env.BASE_URL ?? "http://localhost:3000", ADMIN = process.env.ADMIN_URL ?? "http://localhost:3001", BIZ = process.env.BUSINESS_URL ?? "http://localhost:3002", OUT = process.argv[2] ?? "/tmp";

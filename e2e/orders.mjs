@@ -1,5 +1,6 @@
 // QR codes and waiting orders in the business app: make a code, print it, and answer customers at the stall.
 // The customer's side goes through the API here; its screens are tested in scan.mjs. Needs `pnpm dev` and a seeded database.
+import "./only-here.mjs";
 import { createRequire } from "node:module";
 const { chromium } = createRequire(import.meta.url)("playwright");
 const shop = process.env.BASE_URL ?? "http://localhost:3000", admin = process.env.ADMIN_URL ?? "http://localhost:3001", biz = process.env.BUSINESS_URL ?? "http://localhost:3002", dir = process.argv[2], errors = [], tag = Date.now().toString(36);

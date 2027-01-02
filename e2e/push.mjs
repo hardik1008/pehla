@@ -1,5 +1,6 @@
 // Turns push on in a real browser, then hands its service worker a real push message.
 // Only the browser vendor's subscription service is faked, because it needs the internet.
+import "./only-here.mjs";
 import { createRequire } from "node:module";
 const { chromium } = createRequire(import.meta.url)("playwright");
 const base = process.env.BASE_URL ?? "http://localhost:3000", dir = process.argv[2];

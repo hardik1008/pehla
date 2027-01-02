@@ -1,5 +1,6 @@
 // A new startup, from sign-up to a shopper's cashback, with this script playing the startup's own server.
 // Uses the business app, the admin app and the shop. Needs `pnpm dev` and a seeded database.
+import "./only-here.mjs";
 import { createHmac } from "node:crypto"; import { createRequire } from "node:module";
 const { chromium } = createRequire(import.meta.url)("playwright");
 const base = process.env.BASE_URL ?? "http://localhost:3000", admin = process.env.ADMIN_URL ?? "http://localhost:3001", biz = process.env.BUSINESS_URL ?? "http://localhost:3002", dir = process.argv[2], errors = [], tag = Date.now().toString(36), name = `Test Pickles ${tag}`, slug = `test-pickles-${tag}`;

@@ -4,8 +4,10 @@ const list0 = z.string().default("").transform((s) => s.split(",").map((x) => x.
 const Env = z.object({
   // Never guessed: a real server that forgot this would show sign-in codes on screen.
   NODE_ENV: z.enum(["development", "test", "production"], "Set NODE_ENV to production on a server, or to development on your own computer."),
+  // Whose data this is. NODE_ENV says how the code runs: staging is a built server too, but with pretend money.
+  APP_ENV: z.enum(["development", "testing", "staging", "production"], "APP_ENV must be development, testing, staging or production.").optional(),
   PORT: z.coerce.number().default(4000),
-  DATABASE_URL: z.string().default("postgres://postgres@localhost:5432/cashvapas"),
+  DATABASE_URL: z.string().optional(),
   APP_KEY: z.string().optional(),
   // Locks store secrets and gift card codes. Separate from APP_KEY, so either can change alone. OLD_SECRETS_KEYS still open what they locked.
   SECRETS_KEY: z.string().optional(), OLD_SECRETS_KEYS: list0,
@@ -39,6 +41,15 @@ const Env = z.object({
 // An empty line in a settings file means "not set".
 const env = Env.parse(Object.fromEntries(Object.entries(process.env).filter(([, v]) => v !== "")));
 export const isProd = env.NODE_ENV === "production";
+export type Environment = NonNullable<typeof env.APP_ENV>;
+/** Left out, a server counts as production, which has the strictest rules. */
+export const appEnv: Environment = env.APP_ENV ?? ({ development: "development", test: "testing", production: "production" } as const)[env.NODE_ENV];
+/** Real people and real money. Sample data, test payments and the sample store never work here. */
+export const isLive = appEnv === "production";
+if ((appEnv === "staging" || isLive) && !isProd) throw new Error(`APP_ENV=${appEnv} needs NODE_ENV=production`);
+if (isProd && appEnv === "development") throw new Error("A server can't be a development environment. Use APP_ENV=staging or production.");
+if (isProd && !env.DATABASE_URL) throw new Error("DATABASE_URL is required on a server");
+if (isLive && [...env.ADMIN_EMAILS, ...env.MEMBER_DOMAINS].some((x) => /[@.](example|test|invalid|localhost)$/.test(x))) throw new Error("ADMIN_EMAILS and MEMBER_DOMAINS still hold sample addresses. Use real ones in production.");
 if (isProd && (!env.APP_KEY || !env.SMTP_URL)) throw new Error("APP_KEY and SMTP_URL are required in production");
 // Passkeys belong to the main site's name, so the other apps have to be that name or one under it.
 const host = (s: string) => new URL(s).hostname;
@@ -51,9 +62,10 @@ if (env.WHATSAPP_TOKEN && !(env.WHATSAPP_PHONE_ID && env.WHATSAPP_APP_SECRET && 
 if (env.RAZORPAY_KEY_ID && !(env.RAZORPAY_KEY_SECRET && env.RAZORPAY_WEBHOOK_SECRET.length)) throw new Error("Razorpay needs RAZORPAY_KEY_SECRET and RAZORPAY_WEBHOOK_SECRET too");
 if (env.RAZORPAYX_ACCOUNT && !env.RAZORPAY_KEY_ID) throw new Error("RAZORPAYX_ACCOUNT needs RAZORPAY_KEY_ID too");
 if (isProd && env.RAZORPAY_URL !== "https://api.razorpay.com") throw new Error("RAZORPAY_URL is only for tests");
-if (isProd && env.RAZORPAY_KEY_ID?.startsWith("rzp_test_") && env.WEB_ORIGIN !== "http://localhost:3000") console.warn("Razorpay is in test mode: top-ups and withdrawals are not real money");
+if (isLive && env.RAZORPAY_KEY_ID?.startsWith("rzp_test_")) throw new Error("These are Razorpay test keys. Production needs the live ones. Try test keys with APP_ENV=staging.");
+if (!isLive && env.RAZORPAY_KEY_ID?.startsWith("rzp_live_")) throw new Error(`These are live Razorpay keys, which move real money. ${appEnv} needs test keys.`);
 const key32 = (s: string, name: string) => { const k = Buffer.from(s, "base64"); if (k.length !== 32) throw new Error(`${name} must be 32 bytes, base64 encoded`); return k; };
 const key = Buffer.from(env.APP_KEY || Buffer.alloc(32, "dev-only-key").toString("base64"), "base64");
 if (key.length !== 32) throw new Error("APP_KEY must be 32 bytes, base64 encoded");
 const secretKeys = [...(env.SECRETS_KEY ? [key32(env.SECRETS_KEY, "SECRETS_KEY")] : []), key, ...env.OLD_SECRETS_KEYS.map((k) => key32(k, "OLD_SECRETS_KEYS"))];
-export const config = { ...env, key, secretKeys, platformBps: env.PLATFORM_FEE_BPS, minPayoutPaise: 100_00, attributionDays: 30 };
+export const config = { ...env, DATABASE_URL: env.DATABASE_URL ?? "postgres://postgres@localhost:5432/cashvapas", key, secretKeys, platformBps: env.PLATFORM_FEE_BPS, minPayoutPaise: 100_00, attributionDays: 30 };

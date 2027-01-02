@@ -22,7 +22,7 @@ if (process.argv.includes("--fresh") || !existsSync(ready)) { rmSync(ready, { fo
 
 let said = "";
 const pg = new EmbeddedPostgres({ databaseDir: data, user: "postgres", password: "local", port: DB, persistent: true, initdbFlags: ["--encoding=UTF8", "--locale=C"], onLog: (m) => { said = (said + m).slice(-3000); }, onError: (e) => e && console.error(String(e)) });
-const env = { ...process.env, DATABASE_URL: `postgres://postgres:local@localhost:${DB}/cashvapas`, NEXT_TELEMETRY_DISABLED: "1" };
+const env = { ...process.env, APP_ENV: "development", DATABASE_URL: `postgres://postgres:local@localhost:${DB}/cashvapas`, NEXT_TELEMETRY_DISABLED: "1" };
 const pnpm = process.env.npm_execpath?.match(/\.c?js$/) ? [process.execPath, process.env.npm_execpath] : null;
 const args = (a) => pnpm ? [pnpm[0], [pnpm[1], ...a], { env, stdio: "inherit" }] : ["pnpm", a, { env, stdio: "inherit", shell: windows }];
 let apps, ending = false;

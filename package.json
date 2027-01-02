@@ -11,6 +11,7 @@
     "mobile": "pnpm --filter @cashvapas/mobile start",
     "migrate": "pnpm --filter @cashvapas/api migrate",
     "seed": "pnpm --filter @cashvapas/api seed",
+    "data-report": "pnpm --filter @cashvapas/api data-report",
     "test": "pnpm --filter @cashvapas/api test",
     "typecheck": "pnpm -r typecheck",
     "build": "pnpm --filter @cashvapas/api --filter @cashvapas/web --filter @cashvapas/admin --filter @cashvapas/business build"

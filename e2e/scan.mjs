@@ -1,5 +1,6 @@
 // Buying at a stall in the shop: scan, bill, sign in, pay, and every answer a seller can give.
 // The seller's side goes through the API; its screens are tested in orders.mjs. Needs `pnpm dev` and a seeded database.
+import "./only-here.mjs";
 import { createRequire } from "node:module";
 const { chromium } = createRequire(import.meta.url)("playwright");
 const shop = process.env.BASE_URL ?? "http://localhost:3000", admin = process.env.ADMIN_URL ?? "http://localhost:3001", biz = process.env.BUSINESS_URL ?? "http://localhost:3002", dir = process.argv[2], errors = [], tag = Date.now().toString(36);

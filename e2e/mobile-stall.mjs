@@ -1,5 +1,6 @@
 // The phone app at a stall, run against its browser preview: scan a printed code with a pretend camera, enter the bill, pay, and get cashback
 // only when the seller confirms. Then products, help, sharing and updates. Needs the preview from mobile.mjs, `pnpm dev` and a seeded database.
+import "./only-here.mjs";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import { createRequire } from "node:module";

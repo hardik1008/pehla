@@ -1,4 +1,5 @@
 // Runs the main journey against a seeded development server: node e2e/smoke.mjs [screenshot dir]
+import "./only-here.mjs";
 import { createRequire } from "node:module";
 const { chromium } = createRequire(import.meta.url)("playwright");
 const dir = process.argv[2], base = process.env.BASE_URL ?? "http://localhost:3000", biz = process.env.BUSINESS_URL ?? "http://localhost:3002", problems = [];

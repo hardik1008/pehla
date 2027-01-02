@@ -1,6 +1,7 @@
 // Big stores: the team adds Amazon and Flipkart, a shopper opens deals at both, earns points and swaps them for a gift card.
 // Use a freshly seeded database: each run adds its own Amazon and Flipkart, and visits go to the oldest one.
 // This script plays the affiliate network. Needs `pnpm dev` and a seeded database. It never opens the real stores.
+import "./only-here.mjs";
 import { createRequire } from "node:module";
 const { chromium } = createRequire(import.meta.url)("playwright");
 const base = process.env.BASE_URL ?? "http://localhost:3000", admin = process.env.ADMIN_URL ?? "http://localhost:3001", dir = process.argv[2], errors = [], tag = Date.now().toString(36);

@@ -24,5 +24,5 @@ async function grants(c: pg.PoolClient, name: string, say: (sql: string, args: u
   await say("grant select, insert, update, delete on all tables in schema public to %I", [name]);
   await say("grant usage, select on all sequences in schema public to %I", [name]);
   for (const t of ONLY_ADDED_TO) await say("revoke update, delete on %I from %I", [t, name]);
-  await say("revoke insert, update, delete on migrations from %I", [name]);
+  for (const t of ["migrations", "environment"]) await say("revoke insert, update, delete on %I from %I", [t, name]);
 }

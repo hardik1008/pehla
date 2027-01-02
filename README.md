@@ -48,10 +48,11 @@ node e2e/access.mjs    # roles: one sale seen from all three apps, and who is ke
 node e2e/auth.mjs      # phone codes and passkeys
 node e2e/push.mjs      # browser notifications
 node e2e/money.mjs     # top-ups, sponsored places and withdrawals, see docs/PAYMENTS.md
+node e2e/empty.mjs     # every page on a database with nothing in it: run pnpm migrate instead of pnpm seed first
 (cd apps/mobile && npx expo export -p web --output-dir ../../.mobile-preview) && node e2e/mobile.mjs && node e2e/mobile-stall.mjs
 ```
 
 ## Put it online
 `./deploy/start.sh` runs everything on one server and prints what is still missing for a public launch. Start with the [launch and funding plan](docs/LAUNCH-PLAN.md), then read [putting it online](docs/DEPLOY.md), [real money](docs/PAYMENTS.md) and [app stores](docs/APP-STORES.md).
 
-Also see [architecture](docs/ARCHITECTURE.md), [the three apps and who can do what](docs/THREE-APPS.md), [store integration](docs/INTEGRATION.md), [push setup](docs/PUSH.md), [WhatsApp setup](docs/WHATSAPP.md), [big stores](docs/BIG-STORES.md), [comparison with CashKaro](docs/COMPARISON.md) and the [prompt pack](docs/PROMPTS.md).
+Also see [architecture](docs/ARCHITECTURE.md), [environments and sample data](docs/ENVIRONMENTS.md), [where every number comes from](docs/METRICS.md), [the three apps and who can do what](docs/THREE-APPS.md), [store integration](docs/INTEGRATION.md), [push setup](docs/PUSH.md), [WhatsApp setup](docs/WHATSAPP.md), [big stores](docs/BIG-STORES.md), [comparison with CashKaro](docs/COMPARISON.md) and the [prompt pack](docs/PROMPTS.md).

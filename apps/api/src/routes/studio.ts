@@ -75,12 +75,12 @@ export async function studioRoutes(app: FastifyInstance) {
           o.status, o.landing_url "landingUrl", o.budget_paise "budgetPaise", o.spent_paise "spentPaise",
           (select count(*) from clicks k where k.offer_id = o.id) clicks,
           (select count(*) from conversions v where v.offer_id = o.id and v.status <> 'reversed') orders,
-          (select coalesce(sum(amount_paise),0)::bigint from conversions v where v.offer_id = o.id and v.status <> 'reversed') "salesPaise"
+          (select coalesce(sum(amount_paise - refunded_paise),0)::bigint from conversions v where v.offer_id = o.id and v.status <> 'reversed') "salesPaise"
         from offers o where o.brand_id = $1 order by o.created_at desc`, [b.id]),
       q(pool, `select to_char(g.d, 'YYYY-MM-DD') as day, coalesce(k.n,0) clicks, coalesce(v.n,0) orders, coalesce(v.s,0)::bigint "salesPaise"
         from generate_series((now() at time zone 'Asia/Kolkata')::date - 29, (now() at time zone 'Asia/Kolkata')::date, interval '1 day') as g(d)
         left join (select (created_at at time zone 'Asia/Kolkata')::date d, count(*) n from clicks where brand_id = $1 and not is_test and created_at > now() - interval '31 days' group by 1) k on k.d = g.d::date
-        left join (select (created_at at time zone 'Asia/Kolkata')::date d, count(*) n, sum(amount_paise) s from conversions where brand_id = $1 and status <> 'reversed' and created_at > now() - interval '31 days' group by 1) v on v.d = g.d::date
+        left join (select (created_at at time zone 'Asia/Kolkata')::date d, count(*) n, sum(amount_paise - refunded_paise) s from conversions where brand_id = $1 and status <> 'reversed' and created_at > now() - interval '31 days' group by 1) v on v.d = g.d::date
         order by 1`, [b.id]),
       q<StudioDrop>(pool, `select d.id, o.title "offerTitle", d.user_bps bps, d.slots, d.taken, d.starts_at "startsAt", d.ends_at "endsAt", d.status, (select count(*) from claims c where c.drop_id = d.id and c.status = 'ordered') orders,
         (select count(*) from drop_reminders r where r.drop_id = d.id) reminders from drops d join offers o on o.id = d.offer_id where o.brand_id = $1 order by d.starts_at desc limit 20`, [b.id]),

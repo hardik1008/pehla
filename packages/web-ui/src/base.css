@@ -5,7 +5,7 @@
 body{margin:0;background:var(--bg);color:var(--ink);font:400 17px/1.5 var(--sans);overflow-x:clip;overflow-wrap:anywhere;display:flex;flex-direction:column;min-height:100dvh}main{flex:1}button,.btn,nav,time,dt,em{overflow-wrap:normal}
 h1,h2,h3,p,ul,ol,dl,dd,figure{margin:0}h1,h2,h3{text-wrap:balance}h1,h2{font-weight:700;font-stretch:108%;letter-spacing:-.022em;line-height:1.04}
 h1{font-size:clamp(34px,4.6vw,54px)}h2{font-size:clamp(26px,2.9vw,36px)}h3{font-size:20px;font-weight:650;line-height:1.25}a{color:inherit;text-underline-offset:3px}ul,ol{list-style:none;padding:0}b,strong{font-weight:650}
-.band{padding-block:clamp(40px,5vw,72px);padding-inline:var(--gut)}.soft{color:var(--soft)}
+.band{padding-block:clamp(40px,5vw,72px);padding-inline:var(--gut)}.soft{color:var(--soft)}.envstrip{background:#ffc21a;color:#1a1312;font-size:14px;line-height:20px;padding:3px 12px;text-align:center}@media print{.envstrip{display:none}}
 :focus-visible{outline:3px solid var(--redtext);outline-offset:3px;border-radius:6px}
 .skip{position:absolute;left:-999px}.skip:focus{left:8px;top:8px;background:var(--bg);padding:12px;z-index:9}.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 .wordmark{font-weight:800;font-stretch:125%;font-size:27px;letter-spacing:-.045em;line-height:1;text-decoration:none;color:var(--redtext)}

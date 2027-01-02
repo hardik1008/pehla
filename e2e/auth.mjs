@@ -1,4 +1,5 @@
 // Signs up by phone, adds a real passkey (virtual fingerprint reader), confirms a change with it, signs out and back in with it.
+import "./only-here.mjs";
 import { createRequire } from "node:module"; import { execFileSync } from "node:child_process";
 const { chromium } = createRequire(import.meta.url)("playwright");
 const base = process.env.BASE_URL ?? "http://localhost:3000", dir = process.argv[2], errors = [], db = process.env.DATABASE_URL ?? "postgres://postgres@localhost:5432/cashvapas";

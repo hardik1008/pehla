@@ -1,4 +1,5 @@
 // Rough treatment for the web apps: awful content, tiny screens, impatient fingers, a failing server. Needs a seeded development server.
+import "./only-here.mjs";
 import { createRequire } from "node:module";
 import { randomUUID } from "node:crypto";
 const { chromium } = createRequire(import.meta.url)("playwright");

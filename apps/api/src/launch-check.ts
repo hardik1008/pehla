@@ -1,6 +1,7 @@
 import { createTransport } from "nodemailer";
-import { config } from "./config";
+import { appEnv, config } from "./config";
 import { pool, q } from "./db";
+import { labelOf, sampleCounts } from "./environment";
 import { payoutsOn, razorpay, topupsOn } from "./razorpay";
 import { whatsappReady } from "./whatsapp";
 /** What still stands between this server and a public launch. Changes nothing. */
@@ -8,6 +9,8 @@ const yes = async (f: () => Promise<unknown>) => { try { return !!(await f()); }
 const live = !!config.RAZORPAY_KEY_ID?.startsWith("rzp_live_");
 const site = (path: string) => fetch(`${config.WEB_ORIGIN}${path}`, { signal: AbortSignal.timeout(8000) }).then((r) => r.text());
 const LIST: [need: "start" | "launch" | "nice", what: string, ok: boolean, fix: string][] = [
+  ["launch", "This is the production server and database", await yes(async () => appEnv === "production" && (await labelOf(pool)) === "production"), appEnv === "production" ? "Run ./deploy/start.sh, which labels the database." : `This is ${appEnv}. Production needs a server and an empty database of its own.`],
+  ["launch", "No sample people or startups", await yes(async () => { const n = await sampleCounts(pool); return n.people + n.startups + n.campuses === 0; }), "Look with: docker compose run --rm migrate node dist/sample-data-run.js"],
   ["start", "Addresses use https", [config.WEB_ORIGIN, config.ADMIN_ORIGIN, config.BUSINESS_ORIGIN].every((o) => o.startsWith("https:")), "Set DOMAIN."],
   ["start", "The site opens", await yes(async () => (await site("/")).includes("Cashvapas")), "Point the domain’s DNS at this server and open ports 80 and 443."],
   ["start", "The business app opens", await yes(async () => (await fetch(config.BUSINESS_ORIGIN, { signal: AbortSignal.timeout(8000) })).ok), "Point business.<your domain> at this server too."],

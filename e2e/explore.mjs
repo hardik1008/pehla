@@ -1,4 +1,5 @@
 // The shopper's home, navigation and Explore page. Needs `pnpm dev` and a seeded database.
+import "./only-here.mjs";
 import { createRequire } from "node:module";
 const { chromium } = createRequire(import.meta.url)("playwright");
 const base = process.env.BASE_URL ?? "http://localhost:3000", dir = process.argv[2], errors = [], browser = await chromium.launch();

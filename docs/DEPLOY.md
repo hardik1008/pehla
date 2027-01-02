@@ -7,7 +7,7 @@ One Linux server runs everything: the shop, the admin app, the API, the database
 2. Install [Docker](https://docs.docker.com/engine/install/) and open only ports 22, 80 and 443.
 3. Get the code onto the server and run `./deploy/start.sh`. It writes `deploy/.env` with new passwords and stops.
 4. **Copy `APP_KEY` and `SECRETS_KEY` into your password manager.** Without them, connected stores and gift card codes can't be read, even from a backup.
-5. Fill in the first five lines of `deploy/.env`, then run `./deploy/start.sh` again. It ends with a list of what is still missing before a public launch.
+5. Leave `APP_ENV=production` for the real site. For a trial server use `staging`: see [environments](ENVIRONMENTS.md). It can't be changed later for the same database. Fill in the next five lines of `deploy/.env`, then run `./deploy/start.sh` again. It ends with a list of what is still missing before a public launch.
 6. Open `https://business.example.com`. Founders run their startup there, and old `/studio` links on the shop lead to it.
 7. Open `https://admin.example.com`, sign in with an address from `ADMIN_EMAILS`, and add a passkey. Add a second one on another device, so a lost phone doesn't lock you out.
 8. Add your first campus in **Campuses**.

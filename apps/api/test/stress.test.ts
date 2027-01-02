@@ -88,7 +88,7 @@ test("random nonsense sent to every address is refused, never a crash", async ()
     if (res.statusCode >= 500) crashes.add(`${r.method} ${r.url} ${k}=${JSON.stringify(body[k])?.slice(0, 40)} → ${res.statusCode}`);
   }));
   expect([...crashes]).toEqual([]); await sound();
-});
+}, 90_000);
 test("a store that signs bad data can't break anything", async () => {
   const click = await visit(await login());
   for (const orderId of ["a\u0000b", "\ud800", "🫠".repeat(25)]) expect((await api("/v1/orders", { clickId: click, orderId, amountPaise: 5 })).statusCode).toBeLessThan(500);

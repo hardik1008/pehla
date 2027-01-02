@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { isProd, config } from "./config";
+import { appEnv, config, isLive } from "./config";
 import { token } from "./crypto";
 import { pool, q, tx } from "./db";
 import { claimDrop } from "./drops";
@@ -10,9 +10,10 @@ import { confirmDue, createClick, fundBrand, recordOrder, requestPayout } from "
 import { decideMissing, escalateMissing, reportMissing } from "./missing";
 import { savePhoto } from "./routes/connect";
 import { refreshScores } from "./worker";
-if (isProd) throw new Error("The seed is sample data. It doesn't run in production.");
+// The database refuses it too: migrate() stops at another environment's label, and production rejects anything marked as a sample.
+if (isLive) throw new Error("The seed is sample data. It never runs in production.");
 await migrate();
-if ((await q(pool, "select 1 from brands limit 1")).length) { console.log("already seeded"); process.exit(0); }
+if ((await q(pool, "select 1 from brands limit 1")).length) { console.log(`already seeded (${appEnv})`); process.exit(0); }
 
 // Fictional startups, for development only.
 const B: [string, string, string, string, number, number, number, number, string, number][] = [
@@ -27,8 +28,8 @@ const B: [string, string, string, string, number, number, number, number, string
   ["Dand", "fitness", "Home strength kits, no gym needed", "Three resistance bands, one door anchor and a twelve-week plan inspired by the akhara.", 3, 12, 16, 5, "Cashback on the full kit", 1599],
 ];
 const mk = async (email: string, name: string, member: boolean, role = "user") =>
-  (await q(pool, "insert into users (email, name, is_member, role, ref_code, created_at) values ($1,$2,$3,$4,$5, now() - interval '60 days') returning id", [email, name, member, role, token(6)]))[0].id as string;
-const campus = async (slug: string, name: string, city: string, domain: string) => { const id = (await q(pool, "insert into campuses (slug, name, city) values ($1,$2,$3) returning id", [slug, name, city]))[0].id as string; await pool.query("insert into campus_domains values ($1,$2)", [domain, id]); return id; };
+  (await q(pool, "insert into users (email, name, is_member, role, ref_code, created_at, sample) values ($1,$2,$3,$4,$5, now() - interval '60 days', true) returning id", [email, name, member, role, token(6)]))[0].id as string;
+const campus = async (slug: string, name: string, city: string, domain: string) => { const id = (await q(pool, "insert into campuses (slug, name, city, sample) values ($1,$2,$3,true) returning id", [slug, name, city]))[0].id as string; await pool.query("insert into campus_domains values ($1,$2)", [domain, id]); return id; };
 const north = await campus("sample-north", "Sample Campus North", "Delhi", "campus.example"), west = await campus("sample-west", "Sample Campus West", "Pune", "west.example");
 const admin = await mk("admin@campus.example", "Admin", true, "admin");
 const buyers: { id: string; isMember: boolean }[] = [];
@@ -38,7 +39,7 @@ let n = 0;
 for (const [name, category, tagline, story, palette, pub, mem, shr, title, price] of B) {
   const slug = name.toLowerCase().replace(/\W+/g, "-");
   const owner = await mk(n ? `founder${n}@campus.example` : "founder@campus.example", `${name} founder`, true);
-  const [b] = await q(pool, `insert into brands (owner_id, slug, name, tagline, story, category, palette, website_url, status) values ($1,$2,$3,$4,$5,$6,$7,$8,'approved') returning id`,
+  const [b] = await q(pool, `insert into brands (owner_id, slug, name, tagline, story, category, palette, website_url, status, sample) values ($1,$2,$3,$4,$5,$6,$7,$8,'approved',true) returning id`,
     [owner, slug, name, tagline, story, category, palette, `${config.WEB_ORIGIN}/demo-store?shop=${slug}`]);
   await q(pool, "insert into connections (brand_id, method, status, certified_at, checks) values ($1,'api','live', now(), $2)", [b.id, JSON.stringify({ link: { ok: true, note: "Found our tracking code on your page." }, order: { ok: true }, repeat: { ok: true }, return: { ok: true } })]);
   await savePhoto(b.id, await readFile(new URL(`../seed-photos/${slug}.jpg`, import.meta.url)));
@@ -87,7 +88,7 @@ await pool.query("update reviews set reply = 'Next batch comes in a bigger tube.
 await pool.query("update brands set show_traction = true where slug in ('tapri-labs','humm-audio')");
 // Something for the team to do in the admin app.
 const maker = await mk("founder8@campus.example", "Nukkad Press founder", true);
-await q(pool, "insert into brands (owner_id, slug, name, tagline, story, category, palette, website_url, status) values ($1,'nukkad-press','Nukkad Press','Pocket zines from street-corner writers','','learning',5,$2,'review')", [maker, `${config.WEB_ORIGIN}/demo-store?shop=nukkad-press`]);
+await q(pool, "insert into brands (owner_id, slug, name, tagline, story, category, palette, website_url, status, sample) values ($1,'nukkad-press','Nukkad Press','Pocket zines from street-corner writers','','learning',5,$2,'review',true)", [maker, `${config.WEB_ORIGIN}/demo-store?shop=nukkad-press`]);
 const [visits] = [await q(pool, `select distinct on (k.brand_id) k.id, k.user_id from clicks k join brands b on b.id = k.brand_id where b.slug in ('second-row','tapri-labs') and k.user_id <> $1 and k.created_at > now() - interval '20 days' and not exists (select 1 from conversions v where v.click_id = k.id) order by k.brand_id, k.created_at desc`, [buyers[0]!.id])];
 for (const [i, k] of visits.entries()) {
   const m = await reportMissing(k.user_id, { clickId: k.id, orderRef: `TL-20${i + 41}`, amountPaise: 1_080_00 });
@@ -104,5 +105,5 @@ if (rich) await requestPayout(rich.id, "sample-payout", 25_000, "buyer@bank");
 await refreshScores();
 while (await deliverInApp());
 await pool.query("update deliveries set status = 'done'"); // sample people have no inbox
-console.log("Seeded. Sign in as student@campus.example, founder@campus.example or admin@campus.example.");
+console.log(appEnv === "staging" ? "Seeded. Sample people have no inbox, so sign in with your own address." : "Seeded. Sign in as student@campus.example, founder@campus.example or admin@campus.example.");
 await pool.end();
