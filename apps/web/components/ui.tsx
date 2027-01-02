@@ -1,4 +1,4 @@
-import { back, pct, type Offer } from "@cashvapas/shared";
+import { gives, pct, type Offer } from "@cashvapas/shared";
 import Link from "next/link";
 import { imageUrl, Label, Star } from "@cashvapas/web-ui/art";
 import { Save } from "./save";
@@ -14,7 +14,7 @@ export const Rating = ({ brand: b, count }: { brand: BrandCard; count?: boolean 
 export function OfferCard({ offer: o, eager, sponsored }: { offer: Offer; eager?: boolean; sponsored?: boolean }) {
   return <article className="card"><div className="pic"><Photo brand={o.brand} eager={eager} /></div>{sponsored && <span className="ad">Sponsored</span>}<Save slug={o.brand.slug} name={o.brand.name} />
     <h3><Link href={`/b/${o.brand.slug}`}>{o.brand.name}</Link><Rating brand={o.brand} /></h3><p>{o.brand.tagline}</p>
-    <p className="rate"><strong className={o.brand.reward === "none" ? "soft" : undefined}>{back(o.publicBps, o.brand.reward)}</strong>{o.memberBps > o.publicBps && <span>{pct(o.memberBps)} on campus</span>}</p></article>;
+    <p className="rate"><strong className={o.brand.reward === "none" ? "soft" : undefined}>{gives(o, o.brand.reward)}</strong>{!o.flatPaise && o.memberBps > o.publicBps && <span>{pct(o.memberBps)} on campus</span>}</p></article>;
 }
 type Step = { what: string; when: string; state?: "done" | "off" };
 export const Trail = ({ steps }: { steps: Step[] }) => <ol className="trail">{steps.map((s) => <li key={s.what} className={s.state}><span>{s.what}</span><time>{s.when}</time></li>)}</ol>;

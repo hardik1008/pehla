@@ -115,7 +115,7 @@ test("points: earned, cancelled and unlocked like cash, but never mixed with it"
   await s.post({ sub, oid: "B", sale: "2000" }); await Promise.all([s.post({ sub, oid: "B", sale: "2000", status: "rejected" }), s.post({ sub, oid: "B", sale: "2000", status: "rejected" })]); expect((await wallet(me)).points.pendingPaise).toBe(149_00); await ledgerIsSound();
   // A missing order that our team approves is paid in points too.
   const [k] = (await (async () => { await s.visit(me); return (await me.call("GET", "/v1/visits")).json().visits; })()); await me.call("POST", "/v1/missing", { clickId: k.clickId, orderRef: "M", amountPaise: 1000_00 });
-  const [m] = await q(pool, "select id from missing_orders where user_id = $1", [me.user.id]); expect((await admin.call("POST", `/v1/admin/missing/${m.id}`, { approve: true })).statusCode).toBe(200); expect((await wallet(me)).points.pendingPaise).toBe(199_00);
+  const [m] = await q(pool, "select id from missing_orders where user_id = $1", [me.user.id]); expect((await admin.call("POST", `/v1/admin/missing/${m.id}`, { approve: true, code: "payment_seen" })).statusCode).toBe(200); expect((await wallet(me)).points.pendingPaise).toBe(199_00);
   await release(s.id); expect((await wallet(me)).points.availablePaise).toBe(0); await s.pay(1000_00); await Promise.all([release(s.id), confirmDue(), confirmDue()]);
   const w = await wallet(me); expect(w).toMatchObject({ pendingPaise: 0, availablePaise: 0, earnedPaise: 0, points: { pendingPaise: 0, availablePaise: 199_00 } }); expect(w.conversions[0]).toMatchObject({ reward: "points", partner: true });
   expect((await me.call("POST", "/v1/payouts", { amountPaise: 100_00, upi: "me@bank" }, { "idempotency-key": "cash-out-1" })).statusCode).toBe(400);

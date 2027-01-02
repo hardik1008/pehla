@@ -1,0 +1,41 @@
+-- A made-up year of business, for measuring speed. Runs only on a throwaway database whose name contains "load".
+-- 300 startups, 20,000 people, 400,000 visits, 120,000 sales, 40,000 stall orders and a ledger that adds up.
+do $$ begin if current_database() !~ 'load' then raise exception 'This fills a database with made-up records. Use one with "load" in its name.'; end if; end $$;
+-- The same words always give the same id, so the test can work them out.
+create function pg_temp.uid(s text) returns uuid language sql immutable as $$ select overlay(overlay(md5(s) placing '4' from 13 for 1) placing '8' from 17 for 1)::uuid $$;
+set session_replication_role = replica; -- skips the row-by-row checks, which would take an hour. The sums are checked at the end.
+insert into users (id, email, name, ref_code, is_member, created_at) select pg_temp.uid('u' || i), 'load' || i || '@mail.example', 'Load', 'ld' || i, i % 3 = 0, now() - (i % 360) * interval '1 day' from generate_series(1, 20000) i;
+insert into brands (id, owner_id, slug, name, tagline, category, website_url, status, created_at, sells, hours) select pg_temp.uid('b' || i), pg_temp.uid('u' || i), 'load-' || i, 'Load shop ' || i, 'A made-up shop for measuring', (array['food','fashion','home','beauty','tech'])[1 + i % 5], 'https://shop.example/' || i, 'approved', now() - interval '300 days', array['person'], (select jsonb_agg('["08:00","20:00"]'::jsonb) from generate_series(1, 7)) from generate_series(1, 300) i;
+insert into connections (brand_id, method, status, settings, certified_at) select pg_temp.uid('b' || i), 'manual', 'live', '{"channel":"whatsapp","handle":"919800000000"}', now() from generate_series(1, 300) i;
+insert into offers (id, brand_id, title, landing_url, public_bps, member_bps, sharer_bps, platform_bps, order_cap_paise, hold_days, budget_paise, status) select pg_temp.uid('o' || i || '-' || n), pg_temp.uid('b' || i), 'Cashback ' || n, 'https://shop.example/' || i, 800 + n * 100, 1000 + n * 100, 200, 200, 200000, 7, 100000000000, 'live' from generate_series(1, 300) i, generate_series(1, 2) n;
+insert into offer_terms (offer_id, version, terms, backfilled) select id, 1, '{}', true from offers on conflict do nothing;
+insert into products (brand_id, name, price_paise, section) select pg_temp.uid('b' || i), 'Load item ' || n, 5000 + n * 1000, 'Menu' from generate_series(1, 300) i, generate_series(1, 12) n;
+insert into places (id, brand_id, name, code) select pg_temp.uid('p' || i), pg_temp.uid('b' || i), 'Gate ' || i, upper(substr(translate(md5('code' || i), '01', 'GH'), 1, 12)) from generate_series(1, 300) i;
+insert into clicks (id, offer_id, brand_id, user_id, sharer_id, user_bps, sharer_bps, platform_bps, order_cap_paise, hold_days, created_at, code, in_person) select pg_temp.uid('k' || i), pg_temp.uid('o' || 1 + i % 300 || '-' || 1 + i % 2), pg_temp.uid('b' || 1 + i % 300), pg_temp.uid('u' || 1 + i % 20000), case when i % 10 = 0 then pg_temp.uid('u' || 1 + (i * 7) % 20000) end, 1000, 200, 200, 200000, 7, now() - (i % 360) * interval '1 day' - (i % 1440) * interval '1 minute',
+  case when i <= 40000 then translate(lpad(to_hex(i), 6, 'g'), '0123456789abcdefg', 'ABCDEFGHJKLMNPQRS') end, i <= 40000 from generate_series(1, 400000) i;
+insert into conversions (id, click_id, brand_id, offer_id, external_id, user_id, sharer_id, user_bps, amount_paise, cashback_paise, sharer_paise, platform_paise, status, confirm_at, created_at, source) select pg_temp.uid('v' || i), k.id, k.brand_id, k.offer_id, coalesce(k.code, 'L-' || i), k.user_id, k.sharer_id, 1000, 50000, 5000, case when k.sharer_id is null then 0 else 1000 end, 1000, case when i % 12 = 0 then 'reversed' when i % 360 < 7 then 'pending' else 'confirmed' end, k.created_at + interval '7 days', k.created_at, case when i <= 40000 then 'place' else 'api' end from generate_series(1, 120000) i join clicks k on k.id = pg_temp.uid('k' || i);
+insert into orders (id, brand_id, place_id, user_id, click_id, key, amount_paise, status, payment, handover, expires_at, decided_at, created_at) select pg_temp.uid('r' || i), k.brand_id, pg_temp.uid('p' || 1 + i % 300), k.user_id, k.id, pg_temp.uid('key' || i), 50000, 'accepted', 'received', 'done', k.created_at + interval '2 hours', k.created_at, k.created_at from generate_series(1, 40000) i join clicks k on k.id = pg_temp.uid('k' || i);
+insert into order_events (order_id, actor_id, what, data, created_at) select o.id, o.user_id, w, '{}', o.created_at from orders o, unnest(array['placed', 'confirmed']) w where o.id in (select pg_temp.uid('r' || i) from generate_series(1, 40000) i);
+insert into customers (brand_id, user_id, number) select brand_id, user_id, row_number() over (partition by brand_id order by user_id) from (select distinct brand_id, user_id from conversions where status <> 'reversed' and id in (select pg_temp.uid('v' || i) from generate_series(1, 120000) i)) x on conflict do nothing;
+update brands b set customers = (select count(*) from customers c where c.brand_id = b.id) where slug like 'load-%';
+update offers o set spent_paise = (select coalesce(sum(cashback_paise + sharer_paise + platform_paise), 0) from conversions v where v.offer_id = o.id and v.status <> 'reversed') where o.brand_id in (select id from brands where slug like 'load-%');
+-- The books: what each startup added, then one balanced journal for each sale that stands.
+insert into accounts (kind, owner_id) select 'brand_funds', id from brands where slug like 'load-%' on conflict do nothing;
+insert into accounts (kind, owner_id) select kind, id from users, unnest(array['user_pending', 'user_available']) kind where email like 'load%' on conflict do nothing;
+insert into accounts (kind, owner_id) select kind, null from unnest(array['external', 'platform_pending', 'platform_revenue']) kind on conflict do nothing;
+insert into journals (ref) select 'load-fund:' || id from brands where slug like 'load-%';
+insert into entries (journal_id, account_id, amount_paise) select j.id, a.id, 10000000000 from brands b join journals j on j.ref = 'load-fund:' || b.id join accounts a on a.kind = 'brand_funds' and a.owner_id = b.id;
+insert into entries (journal_id, account_id, amount_paise) select j.id, a.id, -10000000000 from brands b join journals j on j.ref = 'load-fund:' || b.id join accounts a on a.kind = 'external';
+create temp table load_sales as select v.* from conversions v join brands b on b.id = v.brand_id where b.slug like 'load-%' and v.status <> 'reversed';
+insert into journals (ref, created_at) select 'load-sale:' || id, created_at from load_sales;
+create temp table load_lines as select j.id j, v.* from load_sales v join journals j on j.ref = 'load-sale:' || v.id;
+insert into entries (journal_id, account_id, amount_paise) select l.j, a.id, -(cashback_paise + sharer_paise + platform_paise) from load_lines l join accounts a on a.kind = 'brand_funds' and a.owner_id = l.brand_id
+  union all select l.j, a.id, cashback_paise from load_lines l join accounts a on a.kind = case l.status when 'pending' then 'user_pending' else 'user_available' end and a.owner_id = l.user_id
+  union all select l.j, a.id, sharer_paise from load_lines l join accounts a on a.kind = case l.status when 'pending' then 'user_pending' else 'user_available' end and a.owner_id = l.sharer_id where l.sharer_paise > 0
+  union all select l.j, a.id, platform_paise from load_lines l join accounts a on a.kind = case l.status when 'pending' then 'platform_pending' else 'platform_revenue' end;
+update accounts a set balance_paise = coalesce((select sum(amount_paise) from entries e where e.account_id = a.id), 0) where kind in ('user_pending', 'user_available', 'brand_funds');
+-- Signed-in shoppers for the test: the token is "load-<number>".
+insert into sessions (token_hash, user_id, expires_at, label, confirmed_at) select sha256(('load-' || i)::bytea), pg_temp.uid('u' || i), now() + interval '1 day', 'Load test', now() from generate_series(1, 20000) i;
+set session_replication_role = default;
+analyze;
+do $$ begin if (select sum(amount_paise) from entries) <> 0 or exists (select 1 from entries group by journal_id having sum(amount_paise) <> 0) then raise exception 'The made-up books do not add up'; end if; end $$;

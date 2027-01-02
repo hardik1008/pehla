@@ -1,4 +1,4 @@
-import { back, inr, pct, type Product } from "@cashvapas/shared";
+import { gives, inr, pct, type Product } from "@cashvapas/shared";
 import { imageUrl, Label } from "@cashvapas/web-ui/art";
 import Link from "next/link";
 export const price = (p: Product) => (p.pricePaise === null ? "Ask for the price" : inr(p.pricePaise));
@@ -8,5 +8,5 @@ export function ProductPhoto({ p, large, eager }: { p: Product; large?: boolean;
 }
 export function ProductCard({ product: p, eager, own }: { product: Product; eager?: boolean; own?: boolean }) {
   return <article className={`card good2 ${p.available ? "" : "out"}`}><div className="pic"><ProductPhoto p={p} eager={eager} /></div>{!p.available && <span className="ad">Not available</span>}
-    <h3><Link href={`/p/${p.id}`}>{p.name}</Link></h3>{!own && <p>{p.brand.name}</p>}<p className="rate"><b>{price(p)}</b>{p.offer && p.brand.reward !== "none" && <strong>{back(p.offer.publicBps, p.brand.reward)}</strong>}</p>{p.offer && p.offer.memberBps > p.offer.publicBps && <p className="sr">{pct(p.offer.memberBps)} back with a campus email</p>}</article>;
+    <h3><Link href={`/p/${p.id}`}>{p.name}</Link></h3>{!own && <p>{p.brand.name}</p>}{p.startsAt && <p>{new Date(p.startsAt).toLocaleString("en-IN", { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit", timeZone: "Asia/Kolkata" })}</p>}<p className="rate"><b>{price(p)}</b>{p.offer && p.brand.reward !== "none" && <strong>{gives(p.offer, p.brand.reward)}</strong>}</p>{p.offer && !p.offer.flatPaise && p.offer.memberBps > p.offer.publicBps && <p className="sr">{pct(p.offer.memberBps)} back with a campus email</p>}</article>;
 }

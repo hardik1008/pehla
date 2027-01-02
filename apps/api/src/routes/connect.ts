@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { randomBytes } from "node:crypto";
-import { isAmazon, type StudioOrders } from "@cashvapas/shared";
+import { DECISION_CODES, isAmazon, YES_CODES, type DecisionCode, type StudioOrders } from "@cashvapas/shared";
 import { z } from "zod";
 import { requireStaff, requireConfirmed, requireUser } from "../auth";
 import { ADAPTERS, detect, type Method } from "../connect/adapters";
@@ -13,11 +13,12 @@ import { categoryId, link, perPerson } from "../fields";
 import { decideMissing, sellerRecord } from "../missing";
 import { returnOrder } from "../place-orders";
 import { clearFeedCache } from "../feed-cache";
-import { myBrand, mySales } from "../team";
+import { did, myBrand, mySales } from "../team";
 
 const Method_ = z.enum(Object.keys(ADAPTERS) as [Method, ...Method[]]);
 const Setup = z.object({ method: Method_, settings: z.record(z.string(), z.unknown()).default({}), secret: z.string().trim().min(8, "That secret looks too short.").max(200).optional() });
 const Id = z.object({ id: z.uuid() });
+const NO_CODES = (Object.keys(DECISION_CODES) as DecisionCode[]).filter((c) => !(YES_CODES as readonly string[]).includes(c)) as [DecisionCode, ...DecisionCode[]];
 const reason = z.string().trim().min(5, "Say why in a few words. The shopper will see it.").max(300);
 
 export async function connectRoutes(app: FastifyInstance) {
@@ -36,9 +37,10 @@ export async function connectRoutes(app: FastifyInstance) {
     return { connection: b ? await getConnection(b.id) : null };
   });
   app.post("/v1/studio/connect", async (req) => {
-    const b = await myBrand((await requireConfirmed(req)).user.id), s = Setup.parse(req.body);
+    const { user: u } = await requireConfirmed(req), b = await myBrand(u.id), s = Setup.parse(req.body);
     if (s.method === "network" || s.method === "tag") throw bad("method", "Affiliate networks are for partner stores. Contact the Cashvapas team.");
     const r = await setUp(b.id, s.method, s.settings, s.method === "shopify" ? s.secret : undefined);
+    await did(pool, b.id, u.id, "store.connected", b.id, { method: s.method });
     clearFeedCache();
     return { ...r, brandId: b.id };
   });
@@ -173,8 +175,18 @@ export async function connectRoutes(app: FastifyInstance) {
     return test(b);
   });
   app.post("/v1/admin/missing/:id", async (req) => {
-    const admin = await requireStaff(req, "support"), d = z.discriminatedUnion("approve", [z.object({ approve: z.literal(true) }), z.object({ approve: z.literal(false), reason })]).parse(req.body);
-    await decideMissing(Id.parse(req.params).id, d.approve, d.approve ? null : d.reason, { admin: admin.id });
+    const admin = await requireStaff(req, "support"), d = z.discriminatedUnion("approve", [z.object({ approve: z.literal(true), code: z.enum(YES_CODES, "Say what you based this on.") }), z.object({ approve: z.literal(false), code: z.enum(NO_CODES, "Say what you based this on."), reason })]).parse(req.body);
+    await decideMissing(Id.parse(req.params).id, d.approve, d.approve ? null : d.reason, { admin: admin.id, code: d.code });
+    return { ok: true };
+  });
+  /** One person deals with it, so two don't answer differently. Anyone on the team can take it over. */
+  app.post("/v1/admin/missing/:id/take", async (req) => {
+    const admin = await requireStaff(req, "support"), { id } = Id.parse(req.params), { on } = z.object({ on: z.boolean() }).parse(req.body);
+    await tx(async (c) => {
+      const r = await c.query("update missing_orders set owner_id = case when $2 then $3::uuid end where id = $1 and status = 'escalated'", [id, on, admin.id]);
+      if (!r.rowCount) throw notFound("This one has already been decided.");
+      await c.query("insert into audit_log (actor_id, action, target) values ($1,$2,$3)", [admin.id, on ? "missing.taken" : "missing.left", id]);
+    });
     return { ok: true };
   });
   app.post("/v1/admin/reviews/:id/hide", async (req) => {

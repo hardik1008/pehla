@@ -151,4 +151,4 @@ export async function systemState(jobs: [string, number][]): Promise<SystemState
 }
 export const beat = (name: string) => pool.query("insert into heartbeats (name) values ($1) on conflict (name) do update set at = now()", [name]);
 /** Someone looked up personal details. What they typed isn't kept, only whose details they saw. */
-export const looked = (c: Parameters<typeof q>[0], actor: string, what: "people.viewed" | "orders.viewed", ids: string[]) => ids.length ? q(c, "insert into audit_log (actor_id, action, target, data) values ($1,$2,$3,$4)", [actor, what, ids[0], { count: ids.length, ids }]) : null;
+export const looked = (c: Parameters<typeof q>[0], actor: string, what: "people.viewed" | "orders.viewed" | "tickets.viewed" | "risk.viewed", ids: string[]) => ids.length ? q(c, "insert into audit_log (actor_id, action, target, data) values ($1,$2,$3,$4)", [actor, what, ids[0], { count: ids.length, ids }]) : null;

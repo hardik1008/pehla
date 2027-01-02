@@ -22,6 +22,7 @@ export default function Account() {
     <h2>Ways to reach you</h2><ul className="rows">
       {contact("phone", "WhatsApp number", user.phone && `+91 ${user.phone.slice(3)}`, "Sign in with it and get updates there")}
       {contact("email", "Email", user.email, "Add your campus email to get the higher campus rates")}</ul>
+    <p className="soft">We use a campus email only to check that you study there and to give you the campus rates. Startups never see it, and neither do other shoppers.</p>
     {adding && <Add kind={adding} close={() => setAdding(undefined)} />}
     {user.phone && <Switch name="WhatsApp updates" about="Cashback, withdrawals and the drops you picked. Reply STOP any time." on={user.whatsapp} onChange={() => { const on = !user.whatsapp; run(async () => { await api.setWhatsapp(on); setUser({ ...user, whatsapp: on }); }); }} />}
     <p className="soft">Choose which topics you hear about on the <Link href="/updates">Updates page</Link>.</p>

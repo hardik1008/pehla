@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { createHmac } from "node:crypto";
 import type { FastifyInstance } from "fastify";
-import { buildApp } from "../src/app";
+import { buildApp, logged } from "../src/app";
 import { signBody } from "../src/crypto";
 import { pool, q } from "../src/db";
 import { balance } from "../src/ledger";
@@ -345,6 +345,11 @@ test("push waits for morning unless it is urgent, and late drop alerts are dropp
   await pool.query("update events set data = data || jsonb_build_object('startsAt', now() - interval '1 hour') where type = 'drop.soon' and user_id = $1", [me.user.id]);
   await deliverPush(f.send);
   expect(f.sent).toEqual([]);
+});
+test("the request log leaves out secrets and searches", () => {
+  expect(logged("/v1/bills/abcDEF_123-x/approve")).toBe("/v1/bills/…/approve");
+  expect(logged("/v1/bills/abcDEF_123-x?a=1")).toBe("/v1/bills/…");
+  expect(logged("/v1/admin/people?q=someone@mail.example")).toBe("/v1/admin/people");
 });
 test("the server only calls real push services", async () => {
   for (const bad of ["http://fcm.googleapis.com/x", "https://169.254.169.254/latest", "https://fcm.googleapis.com.evil.example/x", "https://fcm.googleapis.com:8443/x", "https://a@fcm.googleapis.com/x", "https://evilpush.apple.com.example/"]) expect(isPushEndpoint(bad)).toBe(false);

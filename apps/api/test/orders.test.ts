@@ -89,7 +89,7 @@ test("a different amount counts only once the customer agrees to exactly that", 
   expect(await waiting(b)).toBe(21_00); expect(await mine(b, id)).toMatchObject({ status: "accepted", amountPaise: 210_00, offeredPaise: null }); expect(await log(id)).toEqual(["placed", "amount", "amount", "agreed"]);
   // The customer doesn't agree: the seller has had their say, so it goes straight to our team.
   const c = await login(), j = await placed(s, c); await confirm(s.owner, j, 50_00); expect((await say(c, j, "report")).statusCode).toBe(200); expect(await mine(c, j)).toMatchObject({ payment: "checking", report: "escalated" }); expect((await say(c, j, "agree", { amountPaise: 50_00 })).json().code).toBe("reported");
-  const [m] = await q(pool, "select id from missing_orders where user_id = $1", [c.user.id]); await boss.call("POST", `/v1/admin/missing/${m.id}`, { approve: true });
+  const [m] = await q(pool, "select id from missing_orders where user_id = $1", [c.user.id]); await boss.call("POST", `/v1/admin/missing/${m.id}`, { approve: true, code: "payment_seen" });
   expect(await waiting(c)).toBe(25_00); expect(await mine(c, j)).toMatchObject({ status: "accepted", payment: "received", amountPaise: 250_00 }); await sound();
 });
 test("silence never pays by itself: our team decides, and it counts against the seller", async () => {
@@ -98,7 +98,7 @@ test("silence never pays by itself: our team decides, and it counts against the 
   const [k] = await q(pool, "select click_id from orders where id = $1", [id]); expect((await b.call("POST", "/v1/missing", { clickId: k.click_id, amountPaise: 90000_00 })).statusCode).toBe(200); expect((await q(pool, "select amount_paise from missing_orders where click_id = $1", [k.click_id]))[0].amount_paise).toBe(250_00);
   expect((await say(b, id, "cancel")).json().code).toBe("reported"); expect((await s.owner.call("POST", `/v1/studio/place-orders/${id}/decline`, { reason: "Never saw them" })).json().code).toBe("reported");
   await pool.query("update missing_orders set decide_by = now() where click_id = $1", [k.click_id]); await settleOverdue(); expect(await waiting(b)).toBe(0); expect((await mine(b, id)).report).toBe("escalated"); expect((await boss.call("GET", `/v1/admin/brands/${s.brand}/record`)).json().silent).toBe(1);
-  const [m] = (await boss.call("GET", "/v1/admin/queue")).json().missing.filter((x: any) => x.brandName === s.name); await boss.call("POST", `/v1/admin/missing/${m.id}`, { approve: false, reason: "No payment was found." });
+  const [m] = (await boss.call("GET", "/v1/admin/queue")).json().missing.filter((x: any) => x.brandName === s.name); await boss.call("POST", `/v1/admin/missing/${m.id}`, { approve: false, code: "no_payment", reason: "No payment was found." });
   expect(await mine(b, id)).toMatchObject({ status: "declined", reason: "No payment was found.", can: { report: false } }); expect((await confirm(s.owner, id)).json().code).toBe("checked"); expect(await funds(s)).toBe(FUNDS);
 });
 test("a seller can answer a report with a yes, or refuse it and be checked", async () => {
@@ -110,7 +110,7 @@ test("a seller can answer a report with a yes, or refuse it and be checked", asy
 });
 test("a confirmed sale can be disputed, and the order follows the decision", async () => {
   const s = await stall(), b = await login(), id = await placed(s, b); await confirm(s.owner, id); await back(s.owner, id); expect(await mine(b, id)).toMatchObject({ payment: "returned", handover: "returned", cashback: { status: "reversed" } }); expect((await confirm(s.owner, id)).json().code).toBe("returned");
-  const [v] = (await b.call("GET", "/v1/wallet")).json().conversions; expect((await b.call("POST", `/v1/orders/${v.id}/dispute`, { note: "I still have it" })).statusCode).toBe(200); const [m] = await q(pool, "select id from missing_orders where user_id = $1", [b.user.id]); await boss.call("POST", `/v1/admin/missing/${m.id}`, { approve: true });
+  const [v] = (await b.call("GET", "/v1/wallet")).json().conversions; expect((await b.call("POST", `/v1/orders/${v.id}/dispute`, { note: "I still have it" })).statusCode).toBe(200); const [m] = await q(pool, "select id from missing_orders where user_id = $1", [b.user.id]); await boss.call("POST", `/v1/admin/missing/${m.id}`, { approve: true, code: "payment_seen" });
   expect(await mine(b, id)).toMatchObject({ status: "accepted", payment: "received", handover: "done", cashback: { status: "pending" } }); expect([await waiting(b), await funds(s)]).toEqual([25_00, FUNDS - 30_00]); expect((await back(s.owner, id)).json().code).toBe("checked"); expect((await back(s.owner, id, 10_00)).json().code).toBe("checked"); await sound();
 });
 test("an order waits two hours, and a late yes works for seven days", async () => {

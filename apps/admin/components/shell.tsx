@@ -18,7 +18,7 @@ export const byHand = (d: AdminQueue) => d.payouts.filter((p) => p.stage === "re
 /** The menu, by the work it’s for. Each page names the permission its data needs, and people only see theirs. */
 const MENU: [string, [string, string, StaffCan, ((d: AdminQueue) => number)?][]][] = [
   ["Startups", [["/queue", "To review", "startups", waiting], ["/stores", "Stores", "startups", (d) => d.brands.filter((b) => b.connection === "failing").length], ["/deals", "Deals", "deals", (d) => d.deals]]],
-  ["Customers", [["/orders", "Orders", "support"], ["/people", "People", "support"], ["/support", "Messages", "support", (d) => d.tickets], ["/reviews", "Product reviews", "support"]]],
+  ["Customers", [["/orders", "Orders", "support"], ["/people", "People", "support"], ["/risk", "Patterns", "support", (d) => d.risks], ["/support", "Messages", "support", (d) => d.tickets], ["/reviews", "Product reviews", "support"]]],
   ["Money", [["/payouts", "Withdrawals", "money", (d) => byHand(d).length], ["/approvals", "To approve", "money", (d) => d.approvals], ["/gifts", "Gift cards", "money", (d) => d.gifts.length], ["/bank", "Bank match", "money"]]],
   ["Platform", [["/growth", "Growth", "reports"], ["/campuses", "Campuses", "settings"], ["/team", "Team", "team"], ["/activity", "Activity", "activity"], ["/system", "System", "settings"]]],
 ];

@@ -1,6 +1,6 @@
 # In-person orders, payment evidence and QR codes
 
-**Status: approved on 2 January 2027, with all seven recommended answers. Steps 1 and 2, the server and the Business screens, are built and tested. Customers have no screens yet, so nobody can use it.**
+**Status: approved on 2 January 2027, with all seven recommended answers. Built and tested in all three apps and on the phone. Not yet tried at a real stall.** What was added later is under [Added in January 2027](#added-in-january-2027).
 
 ## The idea
 
@@ -158,10 +158,129 @@ The rules are in `place-orders.ts`, the addresses in `routes/place-orders.ts` an
 | Left out | Why |
 |---|---|
 | Paying through Cashvapas | It would mean holding customers' money, which needs legal advice first |
-| Collect later and delivery | They need handover on a different day, and a window that starts at handover. The status is ready for it |
-| Product lists in the bill | Startups can list products now. Adding them to a stall bill can follow the trial |
+| Delivery | No addresses are kept, and nobody tracks a parcel. Collecting later is built |
 | Drop prices by QR code | Drops hold a place for a limited time. The page tells anyone holding one to use the code they already have |
-| Seller-made bills for the customer to approve | Useful for busy counters. Worth adding after watching real use |
+
+## Added in January 2027
+
+| Added | How it works |
+|---|---|
+| Items on a bill | The customer or seller picks from the startup's list. Prices come from our records, never from the phone |
+| Seller shows a code | The seller types the sale in and shows a code. The customer scans it and says yes on their own phone. The seller then confirms the money, like any other order |
+| Money first, goods later | The seller can hand over later, or some of it at a time. Cashback waits until all of it is handed over. The customer can say "I have it" if the seller forgets |
+| Replacing a printed code | The old one stops at once, says so, and can never come back |
+| Opening hours and address | Shown for each place the owner chooses to list |
+
+### How each fact moves
+
+```mermaid
+stateDiagram-v2
+  state "Order" as O {
+    [*] --> Waiting
+    Waiting --> Accepted: seller has the money
+    Waiting --> Declined: seller, with a reason
+    Waiting --> Cancelled: customer
+    Waiting --> Expired: 2 hours
+    Expired --> Accepted: seller, within 7 days
+    Expired --> Declined: seller
+    Expired --> Cancelled: customer
+    Declined --> Accepted: our team decides for the customer, or the seller agrees after all
+  }
+```
+```mermaid
+stateDiagram-v2
+  state "Payment" as P {
+    [*] --> NotConfirmed
+    NotConfirmed --> CustomerSaysPaid: changes nothing in the books
+    NotConfirmed --> Received: seller confirms
+    CustomerSaysPaid --> Received: seller confirms
+  }
+```
+```mermaid
+stateDiagram-v2
+  state "Handover" as H {
+    [*] --> NotYet
+    NotYet --> Part: some items
+    NotYet --> Done: all, or the customer says so
+    Part --> Done
+  }
+```
+A seller's bill goes from open to approved, dropped or run out (15 minutes), and never back. The database refuses any other move, whoever asks.
+
+### The domain in one picture
+```mermaid
+erDiagram
+  STARTUP ||--o{ PLACE : "sells at"
+  STARTUP ||--o{ OFFER : "has"
+  OFFER ||--|{ OFFER_TERMS : "every version"
+  OFFER ||--o{ VISIT : "fixes terms and customer"
+  VISIT ||--o| ORDER : "stall bill"
+  ORDER ||--o{ ORDER_ITEM : "lists"
+  ORDER ||--|{ ORDER_EVENT : "who did what"
+  VISIT ||--o| SALE : "the reward record"
+  SALE ||--|{ JOURNAL : "moves money"
+```
+`order_book` is a view over these. It shows every kind of order in one list and stores nothing itself.
+
+### Addresses
+| Address | Who | Does |
+|---|---|---|
+| `GET /v1/at/:code` | Anyone | What a printed code opens |
+| `POST /v1/at/:code/orders` | Signed in | Makes an order |
+| `GET /v1/bills/:token`, `POST /v1/bills/:token/approve` | Anyone to look, signed in to approve | A seller's code |
+| `GET /v1/my-orders` | Signed in | Every kind of order |
+| `GET /v1/place-orders/:id` and its steps | The customer | Paid, cancel, agree, I have it |
+| `/v1/studio/place-orders`, `/v1/studio/bills` | Owner and employees | Confirm, decline, hand over, return, start a bill |
+| `/v1/studio/places`, `/v1/studio/places/:id/code` | Owner | Places and replacing a code |
+
+### Doing it twice, and things failing
+| Step | What makes a repeat safe |
+|---|---|
+| Making an order | A key from the phone. The same key gives the same order |
+| Approving a seller's code | It works once, for one person. They get the same order if they tap again |
+| Confirming | The order is locked. The sale's number is the visit's code, which can be used once |
+| Handing over | The phone sends how many they have so far, not how many to add |
+| Returning | A key for each tap, and the books refuse the same reference twice |
+
+If the connection drops, nothing counts until the server has answered, and trying again is safe. If the server stops in the middle, the whole step is undone. The screen then asks the server what is true. It never guesses.
+
+## Keeping codes safe
+
+There are two kinds of code, and they are safe for different reasons.
+
+| | Printed code | Seller's code on a screen |
+|---|---|---|
+| Opens | `/at/<place>` | `/bill/<secret>` |
+| Lasts | Until replaced | 15 minutes, one use |
+| If someone photographs it | They see a public page. Nothing is earned until the seller has the money | Someone else could approve it first. The seller sees that it was taken and makes a new one, and still has to confirm the money |
+| If someone sticks another code over it | The page shows the startup's name and place, so the customer can see it's the wrong one. The seller sees no order | Not possible |
+| Kept as | The code itself. It's public | A fingerprint only. The secret can't be read from the database or the request log |
+| Guessing | Random, and no use to anyone who finds one | 32 random characters that last 15 minutes, and a limit on tries |
+
+Neither holds a price, a rate or anything about a person. The server works all of those out.
+
+## Using it at a stall
+
+**Before opening**
+1. In Cashvapas Business, open **QR codes** and add the stall. Set its hours.
+2. Check that the offer says it is live and that funds cover the day.
+3. Print the code from the final web address, and scan it once with a phone that isn't yours.
+
+**For each sale**
+1. The customer scans and enters the bill, or you type it in and show them a code.
+2. Take the money the way you always do.
+3. **Look at your own UPI app or the cash in your hand.** The customer's screen isn't proof, even if it says they paid.
+4. Tap **I got** with the amount. If it's different, type what you got and the customer agrees on their phone.
+5. If they collect later, choose to hand over later.
+
+**If something is wrong**
+| Problem | Do this |
+|---|---|
+| It isn't your customer, or no money came | Decline, with a reason |
+| You confirmed by mistake | Mark it returned |
+| Your phone had no signal | Confirm later, within 7 days |
+| A code is damaged, lost or covered | **Replace code**, then print the new one |
+| The customer says you didn't answer | It goes to our team after 72 hours. You can still answer before that |
 
 ## Order of building
 

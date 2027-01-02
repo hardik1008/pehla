@@ -52,9 +52,9 @@ export async function claimDrop(dropId: string, user: { id: string }, ref?: stri
     }
     const sharerId = sharer && sharer !== user.id && sharer !== d.owner_id && !d.sharer_works_here ? sharer : null;
     const [member] = await q(c, "select is_member from users where id = $1", [user.id]);
-    const [click] = await q(c, `insert into clicks (offer_id, brand_id, user_id, sharer_id, user_bps, base_user_bps, sharer_bps, platform_bps, order_cap_paise, hold_days, claim_id)
-      values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) returning id`,
-      [d.id, d.brand_id, user.id, sharerId, d.user_bps, member.is_member ? d.member_bps : d.public_bps, sharerId ? d.sharer_bps : 0, d.platform_bps, d.order_cap_paise, d.hold_days, k.id]);
+    const [click] = await q(c, `insert into clicks (offer_id, brand_id, user_id, sharer_id, user_bps, base_user_bps, sharer_bps, platform_bps, order_cap_paise, hold_days, claim_id, offer_version, min_order_paise, flat_paise)
+      values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) returning id`,
+      [d.id, d.brand_id, user.id, sharerId, d.user_bps, member.is_member ? d.member_bps : d.public_bps, sharerId ? d.sharer_bps : 0, d.platform_bps, d.order_cap_paise, d.hold_days, k.id, d.version, d.min_order_paise, d.flat_paise]);
     const go = await visit(c, d, click.id);
     // Last step before commit, so the busy counter row is locked for as short a time as possible.
     if (renew && k.status === "released" && !(await takePlace(c, dropId))) throw soldOut();

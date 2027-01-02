@@ -11,6 +11,7 @@ import { payoutsPaused } from "../money";
 import { payoutsOn, topupsOn } from "../razorpay";
 import { settleGift, settlePayout } from "../rewards";
 import { approvals, bankDays, decideApproval, looked, payByHand, systemState } from "../safety";
+import { decideRisk, listRisk } from "../risk";
 import { clearFeedCache } from "../feed-cache";
 import { addBrand, addOffer, mayOwn, NewBrand, NewOffer } from "./studio";
 const Id = z.object({ id: z.uuid() });
@@ -23,47 +24,49 @@ export async function adminRoutes(app: FastifyInstance) {
     const [brands, offers, payouts, revenuePaise, drops, [dead], missing, alerts, paused, [deals], gifts, [counts], changes] = await Promise.all([
       q(pool, `select b.id, b.slug, b.name, b.tagline, b.story, b.category, b.palette, b.website_url "websiteUrl", b.status, coalesce(u.email, u.phone) "ownerEmail", coalesce(a.balance_paise,0) "fundsPaise", b.kind, b.credit_paise "creditPaise", b.reward, b.in_app "inApp", (select o.public_bps from offers o where o.brand_id = b.id and b.kind = 'partner' limit 1) "publicBps", (select o.public_bps + o.platform_bps from offers o where o.brand_id = b.id and b.kind = 'partner' limit 1) "commissionBps", (select x.status from connections x where x.brand_id = b.id) connection, (select x.problem from connections x where x.brand_id = b.id) problem
         from brands b left join users u on u.id = b.owner_id left join accounts a on a.kind = 'brand_funds' and a.owner_id = b.id order by (b.status = 'review') desc, b.created_at desc limit 200`),
-      q(pool, `select o.id, o.title, b.name "brandName", o.landing_url "landingUrl", o.member_bps "memberBps", o.public_bps "publicBps", o.sharer_bps "sharerBps", o.budget_paise "budgetPaise" from offers o join brands b on b.id = o.brand_id where o.status = 'review' order by o.created_at limit 100`),
+      q(pool, `select o.id, o.title, b.name "brandName", o.landing_url "landingUrl", o.details, o.min_order_paise "minOrderPaise", o.flat_paise "flatPaise", o.starts_at "startsAt", (select coalesce(array_agg(p.name order by p.name), '{}') from products p where p.id = any(o.product_ids)) items, o.member_bps "memberBps", o.public_bps "publicBps", o.sharer_bps "sharerBps", o.budget_paise "budgetPaise" from offers o join brands b on b.id = o.brand_id where o.status = 'review' order by o.created_at limit 100`),
       q(pool, `select p.id, p.amount_paise "amountPaise", p.upi, p.status, p.created_at "createdAt", coalesce(u.email, u.phone, 'Deleted account') email, p.stage, p.flags, p.problem from payouts p join users u on u.id = p.user_id where p.status = 'requested' order by (p.stage in ('review','stuck')) desc, p.created_at limit 100`),
       sharedBalance(pool, "platform_revenue"),
       q(pool, `select d.id, b.name "brandName", o.title "offerTitle", d.user_bps bps, d.slots, d.starts_at "startsAt", d.ends_at "endsAt", coalesce(a.balance_paise,0) "fundsPaise",
         (d.slots * o.order_cap_paise * (d.user_bps + o.sharer_bps + o.platform_bps) / 10000)::bigint "maxCostPaise"
         from drops d join offers o on o.id = d.offer_id join brands b on b.id = o.brand_id left join accounts a on a.kind = 'brand_funds' and a.owner_id = b.id where d.status = 'review' and d.ends_at > now() order by d.starts_at limit 100`),
       q(pool, "select (select count(*) from deliveries where status = 'dead') + (select count(*) from push_deliveries where status = 'dead' and next_at > now() - interval '7 days') n"),
-      q(pool, `select m.id, b.name "brandName", coalesce(v.external_id, m.order_ref) "orderRef", m.amount_paise "amountPaise", m.reason, m.created_at "createdAt", k.created_at "clickedAt", m.payment_ref "paymentRef", m.note, m.unanswered, k.id "orderId", k.in_person "atStall", v.status "orderStatus", v.amount_paise "orderPaise", (select count(*) from missing_orders p where p.user_id = m.user_id) reports from missing_orders m join brands b on b.id = m.brand_id join clicks k on k.id = m.click_id left join conversions v on v.id = m.conversion_id where m.status = 'escalated' order by m.created_at limit 100`),
+      q(pool, `select m.id, b.name "brandName", coalesce(v.external_id, m.order_ref) "orderRef", m.amount_paise "amountPaise", m.reason, m.created_at "createdAt", k.created_at "clickedAt", m.payment_ref "paymentRef", m.note, m.unanswered, (select w.email from users w where w.id = m.owner_id) owner, m.owner_id is not distinct from $1::uuid mine, k.id "orderId", k.in_person "atStall", v.status "orderStatus", v.amount_paise "orderPaise", (select count(*) from missing_orders p where p.user_id = m.user_id) reports from missing_orders m join brands b on b.id = m.brand_id join clicks k on k.id = m.click_id left join conversions v on v.id = m.conversion_id where m.status = 'escalated' order by m.created_at limit 100`, [me.id]),
       q(pool, `select key, title, detail, times, first_at "firstAt", last_at "lastAt" from alerts where resolved_at is null order by last_at desc limit 50`),
       payoutsPaused(),
       q(pool, "select count(*) n from deals where status = 'review' and channel_id is null"),
       q(pool, `select g.id, g.shop, g.amount_paise "amountPaise", g.created_at "createdAt", coalesce(u.email, u.phone, 'Deleted account') email from gift_cards g join users u on u.id = g.user_id where g.status = 'requested' order by g.created_at limit 100`),
-      q(pool, "select (select count(*) from tickets where status = 'open') tickets, (select count(*) from approvals where status = 'waiting') approvals, (select count(*) from takeouts t where status = 'requested' and not exists (select 1 from approvals a where a.target = t.id and a.status = 'waiting')) takeouts"),
+      q(pool, "select (select count(*) from tickets where status = 'open') tickets, (select count(*) from approvals where status = 'waiting') approvals, (select count(*) from takeouts t where status = 'requested' and not exists (select 1 from approvals a where a.target = t.id and a.status = 'waiting')) takeouts, (select count(*) from risk_flags where status = 'open') risks"),
       q(pool, `select id, name, website_url "websiteUrl", asked, asked_at "askedAt" from brands where asked is not null and $1 order by asked_at limit 100`, [staffCan(me.staff, "startups")]),
     ]);
     // People's withdrawals and our own earnings only go to those who handle money.
-    return { brands, offers, payouts: money ? payouts : [], revenuePaise: money ? revenuePaise : 0, drops, deadDeliveries: dead.n, missing, alerts, tickets: staffCan(me.staff, "support") ? counts.tickets : 0, approvals: money ? counts.approvals + counts.takeouts : 0, changes, deals: deals.n, gifts: money ? gifts : [], payoutMode: !payoutsOn ? "manual" : paused ? "paused" : "auto" };
+    return { brands, offers, payouts: money ? payouts : [], revenuePaise: money ? revenuePaise : 0, drops, deadDeliveries: dead.n, missing, alerts, risks: staffCan(me.staff, "support") ? counts.risks : 0, tickets: staffCan(me.staff, "support") ? counts.tickets : 0, approvals: money ? counts.approvals + counts.takeouts : 0, changes, deals: deals.n, gifts: money ? gifts : [], payoutMode: !payoutsOn ? "manual" : paused ? "paused" : "auto" };
   });
-  /** Approving or suspending a startup. Suspending stops its sales and holds its cashback, so it needs a reason, and the owner is told. */
+  /** Every decision on a startup. Anything but a yes needs a reason, and the owner is told it. Suspending also stops its sales and holds its cashback. */
   app.post("/v1/admin/brands/:id/status", async (req) => {
     const admin = await requireStaff(req, "startups"), { id } = Id.parse(req.params);
-    const b = z.discriminatedUnion("status", [z.object({ status: z.literal("approved") }), z.object({ status: z.literal("suspended"), reason: z.string().trim().min(5, "Say why in a few words. The founder will see it.").max(300) })]).parse(req.body), reason = b.status === "suspended" ? b.reason : null;
+    const b = z.discriminatedUnion("status", [z.object({ status: z.literal("approved") }), z.object({ status: z.enum(["suspended", "changes", "rejected"]), reason: z.string().trim().min(5, "Say why in a few words. The founder will see it.").max(300) })]).parse(req.body), reason = b.status === "approved" ? null : b.reason;
     await tx(async (c) => {
       const [r] = await q(c, "select name, owner_id, status from brands where id = $1 for update", [id]);
       if (!r) throw notFound();
       if (r.status === b.status) return;
+      // Once shoppers have bought from it, saying no means suspending it, which looks after their cashback.
+      if ((b.status === "changes" && r.status !== "review") || (b.status === "rejected" && !["review", "changes"].includes(r.status))) throw conflict("not_allowed", "This startup was already decided. Suspend it instead.");
       await c.query("update brands set status = $2, status_reason = $3, status_at = now() where id = $1", [id, b.status, reason]);
       const [log] = await q(c, "insert into audit_log (actor_id, action, target, data) values ($1,$2,$3,$4) returning id", [admin.id, `brands.${b.status}`, id, reason ? { reason } : {}]);
-      if (reason) await emit(c, "brand.suspended", String(log.id), r.owner_id, { brand: r.name, why: reason }); else await emit(c, "brand.approved", String(log.id), r.owner_id, { brand: r.name });
+      if (reason) await emit(c, b.status === "suspended" ? "brand.suspended" : b.status === "changes" ? "brand.changes" : "brand.rejected", String(log.id), r.owner_id, { brand: r.name, why: reason }); else await emit(c, "brand.approved", String(log.id), r.owner_id, { brand: r.name });
     });
     clearFeedCache();
     return { ok: true };
   });
   const setStatus = (table: "offers" | "drops", allowed: [string, ...string[]]) => async (req: any) => {
-    const admin = await requireStaff(req, "startups"), { id } = Id.parse(req.params), { status } = z.object({ status: z.enum(allowed) }).parse(req.body);
+    const admin = await requireStaff(req, "startups"), { id } = Id.parse(req.params), { status, reason } = z.object({ status: z.enum(allowed), reason: z.string().trim().min(5, "Say why in a few words. The founder will see it.").max(300).optional() }).refine((d) => !["rejected", "cancelled"].includes(d.status) || d.reason, { path: ["reason"], message: "Say why in a few words. The founder will see it." }).parse(req.body);
     if (table === "offers" && status === "live" && !(await q(pool, "select 1 from offers o join connections x on x.brand_id = o.brand_id where o.id = $1 and x.status <> 'setup'", [id])).length) throw conflict("not_connected", "This store hasn’t passed its connection test yet.");
     await tx(async (c) => {
-      const [r] = await q(c, `update ${table} set status = $2 where id = $1 returning id`, [id, status]);
+      const [r] = await q(c, `update ${table} set status = $2, status_reason = $3 where id = $1 and status not in ('draft','archived') returning id`, [id, status, reason ?? null]);
       if (!r) throw notFound();
-      const [log] = await q(c, "insert into audit_log (actor_id, action, target) values ($1,$2,$3) returning id", [admin.id, `${table}.${status}`, id]);
-      if (table === "offers") { const [o] = await q(c, "select o.title, b.name, b.owner_id from offers o join brands b on b.id = o.brand_id where o.id = $1", [id]); await emit(c, "offer.decided", String(log.id), o.owner_id, { brand: o.name, offer: o.title, ok: status === "live" }); }
+      const [log] = await q(c, "insert into audit_log (actor_id, action, target, data) values ($1,$2,$3,$4) returning id", [admin.id, `${table}.${status}`, id, reason ? { reason } : {}]);
+      if (table === "offers") { const [o] = await q(c, "select o.title, b.name, b.owner_id from offers o join brands b on b.id = o.brand_id where o.id = $1", [id]); await emit(c, "offer.decided", String(log.id), o.owner_id, { brand: o.name, offer: o.title, ok: status === "live", why: reason }); }
       if (table === "drops" && status === "approved") {
         const [d] = await q(c, "select d.*, b.name, b.slug, b.id brand_id from drops d join offers o on o.id = d.offer_id join brands b on b.id = o.brand_id where d.id = $1", [id]);
         for (const s of await q(c, "select user_id from saves where brand_id = $1", [d.brand_id])) await emit(c, "drop.new", `${id}:${s.user_id}`, s.user_id, { brand: d.name, slug: d.slug, bps: d.user_bps, slots: d.slots, startsAt: d.starts_at.toISOString() });
@@ -196,6 +199,13 @@ export async function adminRoutes(app: FastifyInstance) {
       }
       await c.query("insert into audit_log (actor_id, action, target, data) values ($1,$2,$3,$4)", [admin.id, b.on ? "people.blocked" : "people.unblocked", id, b.on ? { reason: b.reason } : {}]);
     });
+    return { ok: true };
+  });
+  // ---------- Patterns to look at ----------
+  app.get("/v1/admin/risk", async (req) => { const me = await requireStaff(req, "support"); return listRisk(me.id, z.object({ show: z.enum(["open", "decided"]).default("open") }).parse(req.query).show); });
+  app.post("/v1/admin/risk/:id", async (req) => {
+    const me = await requireStaff(req, "support"), words = z.string().trim().min(5, "Say what you found in a few words.").max(300);
+    await decideRisk(me.id, Id.parse(req.params).id, z.object({ status: z.enum(["cleared", "acted"]), note: words, tell: words.optional() }).parse(req.body));
     return { ok: true };
   });
   app.get("/v1/admin/reviews", async (req): Promise<{ reviews: AdminReview[] }> => {

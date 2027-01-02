@@ -13,7 +13,7 @@ const config: NextConfig = {
   rewrites: async () => [{ source: "/api/:path*", destination: `${process.env.API_URL ?? "http://localhost:4000"}/:path*` }],
   headers: async () => [{ source: "/:path*", headers: [
     { key: "x-content-type-options", value: "nosniff" },
-    { key: "referrer-policy", value: "no-referrer" }, { key: "x-robots-tag", value: "noindex, nofollow" }, { key: "cache-control", value: "no-store" },
+    { key: "permissions-policy", value: "camera=(), microphone=(), geolocation=(), payment=(), usb=()" }, { key: "referrer-policy", value: "no-referrer" }, { key: "x-robots-tag", value: "noindex, nofollow" }, { key: "cache-control", value: "no-store" },
     ...(dev ? [] : [{ key: "strict-transport-security", value: "max-age=31536000; includeSubDomains" }]),
   ] }],
 };

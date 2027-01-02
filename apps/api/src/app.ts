@@ -31,10 +31,12 @@ import { whatsappRoutes } from "./routes/whatsapp";
 
 // The database is overloaded, restarting or out of reach. Orders and withdrawals carry their own id, so sending one again is safe.
 const BUSY = new Set(["40P01", "40001", "57014", "55P03", "53300", "57P01", "57P02", "57P03", "ECONNREFUSED", "ECONNRESET", "ENOTFOUND", "EAI_AGAIN", "ETIMEDOUT", "EHOSTUNREACH"]);
+/** What a request looks like in the log. A seller's code is a secret, and searches can hold someone's email, so neither is written down. */
+export const logged = (url: string) => url.split("?")[0]!.replace(/(\/v1\/bills\/)[^/]+/, "$1…");
 export async function buildApp() {
   const app = Fastify({
     trustProxy: (_ip: string, hop: number) => hop < config.TRUST_PROXY_HOPS, bodyLimit: 64 * 1024,
-    logger: config.NODE_ENV === "test" ? { level: "error" } : { redact: ["req.headers.authorization", "req.headers.cookie"] },
+    logger: config.NODE_ENV === "test" ? { level: "error" } : { redact: ["req.headers.authorization", "req.headers.cookie"], serializers: { req: (r) => ({ method: r.method, url: logged(r.url), host: r.host, remoteAddress: r.ip }) } },
   });
   const redis = config.REDIS_URL ? new Redis(config.REDIS_URL, { maxRetriesPerRequest: 1 }) : undefined;
   redis?.on("error", (e) => app.log.error(e, "redis"));

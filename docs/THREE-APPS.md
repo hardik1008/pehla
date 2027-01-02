@@ -32,7 +32,7 @@ No domain is set up yet. Any three addresses under one name work, because they a
 | Losing team access | Only after the session ended | On the next request | The same |
 | Startups | One person each | An owner, plus employees who enter sales | A manager role, several startups per person |
 | Record of actions | Team actions | Team actions, plus sales and team changes inside each startup. Nobody can edit either | Exports |
-| Products, QR codes, full orders | None | None | See "What is missing" |
+| Products, QR codes, orders | None | Built, see [orders](ORDERS-DESIGN.md) | Online checkout, see "What is missing" |
 
 ## Menus
 
@@ -40,11 +40,11 @@ No domain is set up yet. Any three addresses under one name work, because they a
 |---|---|---|---|
 | Home | Home | Orders | Overview |
 | Explore | Orders | New sale | Startups: to review, stores, deals |
-| Wallet (becomes Rewards) | Offers | More | Customers: people, product reviews |
-| Profile | Money | | Money: withdrawals, gift cards |
-| Saved, updates | Your page, how you take orders, team, help | | Platform: growth, campuses, team, activity |
+| Wallet (becomes Rewards) | Offers | More | Customers: orders, people, patterns, messages, product reviews |
+| Profile | Money | | Money: withdrawals, to approve, gift cards, bank match |
+| Saved, updates | Your page, places, products, how you take orders, team, help | | Platform: growth, campuses, team, activity, system |
 
-Sections with nothing real behind them are left out: Catalogue and Customers in Business, and Risk in Admin. Risk checks exist today as held withdrawals, alerts and each seller's record.
+A section appears only when something real is behind it. An empty one says so, and never shows made-up numbers.
 
 ## Who can do what
 
@@ -55,12 +55,15 @@ The API checks every request. Hiding a button in an app is only a courtesy.
 | | Operations | Admin | Super admin |
 |---|---|---|---|
 | Approve or suspend startups, offers and drops | Yes | Yes | Yes |
-| Answer disputes, remove reviews, look people up | Yes | Yes | Yes |
+| Answer disputes and messages, remove reviews, look people and orders up | Yes | Yes | Yes |
+| See patterns, and write down what was decided | Yes | Yes | Yes |
+| Change what a page shows about contact and placement | Yes | Yes | Yes |
 | Publish deals | Yes | Yes | Yes |
 | Add funds, settle withdrawals and gift cards, pause payouts, download money reports | No | Yes | Yes |
 | Block people | No | Yes | Yes |
 | Campuses, partner stores and their rates | No | Yes | Yes |
 | Business numbers and the activity list | No | Yes | Yes |
+| System, backups and bank match | No | Yes | Yes |
 | Decide who is on the team | No | No | Yes |
 
 - Super admins are the addresses in `ADMIN_EMAILS` on the server. Nobody can make one from inside the app.
@@ -73,16 +76,31 @@ The API checks every request. Hiding a button in an app is only a courtesy.
 | | Shopper | Employee | Owner |
 |---|---|---|---|
 | Shop, earn cashback, withdraw, review | Yes | Yes, but not at the startup they work for | Yes, but not at their own startup |
-| Enter a sale, look up orders, mark returns | No | For their startup | For their startup |
+| Enter a sale, show a code for one, confirm, decline, hand over, mark returns | No | For their startup | For their startup |
 | See what an order cost, and who entered it | No | No | Yes |
 | Answer missing orders and reviews | No | No | Yes |
-| Offers, drops, photos, store connection, money, team | No | No | Yes |
+| Offers, drops, products, places, printed codes, photos, store connection, money, team | No | No | Yes |
 | Anything in Admin | No | No | No |
 
 - An employee starts as an invitation to an email address. It counts only after that person signs in with that address and accepts.
 - A person can own or work for one startup. Someone with a role on the Cashvapas team can't do either.
 - An employee can't enter a sale made with their own code.
 - Founder routes find the startup through `myBrand`, which refuses employees. Only the sales routes use `mySales`, which lets them in. A new founder route is therefore closed to employees unless someone opens it on purpose.
+
+## What is written down
+
+| Record | Holds | Who reads it |
+|---|---|---|
+| `audit_log` | Every action of our team: who, what, whom, the reason, and what changed | Admins, under **Activity** |
+| `brand_activity` | Inside a startup: sales, returns, offers, places, products, team | The owner, and our team on the startup's page |
+| `order_events` | Each step of an in-person order | The customer, the seller and our team, each in their own words |
+| `offer_terms` | Every version of every offer | Our team |
+| `journals` and `entries` | Every movement of money | Statements, Growth and the bank match |
+
+- The database refuses to change or delete any of these rows, and the app's own sign-in has no right to try.
+- The line is written in the same step as the change. If one fails, neither happens.
+- Looking at private lists, such as people and patterns, is written down too.
+- Actions that hurt someone, such as suspending, refusing and blocking, need a reason. The person is told it.
 
 ## How one change reaches every app
 

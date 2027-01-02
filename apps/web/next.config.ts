@@ -16,7 +16,7 @@ const config: NextConfig = {
   rewrites: async () => [{ source: "/api/:path((?!v1/admin(?:/|$)).*)", destination: `${process.env.API_URL ?? "http://localhost:4000"}/:path` }],
   headers: async () => [{ source: "/:path*", headers: [
     { key: "content-security-policy", value: csp }, { key: "x-content-type-options", value: "nosniff" },
-    { key: "referrer-policy", value: "strict-origin-when-cross-origin" },
+    { key: "permissions-policy", value: "camera=(), microphone=(), geolocation=(), payment=(), usb=()" }, { key: "referrer-policy", value: "strict-origin-when-cross-origin" },
     ...(dev ? [] : [{ key: "strict-transport-security", value: "max-age=31536000; includeSubDomains" }]),
   ] }, { source: "/sw.js", headers: [{ key: "cache-control", value: "no-cache" }] }],
 };

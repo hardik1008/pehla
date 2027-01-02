@@ -27,7 +27,8 @@ export async function orderSearchRoutes(app: FastifyInstance) {
   });
   app.get("/v1/admin/orders/:id", async (req): Promise<AdminOrder> => {
     const me = await requireStaff(req, "support"), { id } = z.object({ id: z.uuid() }).parse(req.params);
-    const [k] = await q(pool, `select k.*, b.name brand, b.status brand_status, b.owner_id, coalesce(u.email, u.phone, case when u.id is null then null else 'Deleted account' end) who, coalesce(w.email, w.phone) owner, o.id oid, o.status ostatus, o.payment, o.handover, o.method, o.payment_ref, o.amount_paise said, o.offered_paise, o.reason oreason, o.expires_at, p.name place
+    const [k] = await q(pool, `select k.*, b.name brand, b.status brand_status, b.owner_id, coalesce(u.email, u.phone, case when u.id is null then null else 'Deleted account' end) who, coalesce(w.email, w.phone) owner, o.id oid, o.status ostatus, o.payment, o.handover, o.method, o.payment_ref, o.amount_paise said, o.offered_paise, o.reason oreason, o.expires_at, coalesce(p.name, 'Started by the seller') place, (select coalesce(s.email, s.phone, 'Deleted account') from users s where s.id = o.started_by) started_by,
+        (select coalesce(jsonb_agg(jsonb_build_object('id', i.id, 'name', i.name, 'pricePaise', i.price_paise, 'qty', i.qty, 'handed', i.handed) order by i.id), '[]') from order_items i where i.order_id = o.id) items
       from clicks k join brands b on b.id = k.brand_id left join users u on u.id = k.user_id left join users w on w.id = b.owner_id left join orders o on o.click_id = k.id left join places p on p.id = o.place_id where k.id = $1 and not k.is_test`, [id]);
     if (!k) throw notFound("We can’t find that order.");
     const [sales, reports, steps] = await Promise.all([
@@ -47,8 +48,8 @@ export async function orderSearchRoutes(app: FastifyInstance) {
         ) s order by at, what`, [id, k.user_id])]);
     const names = new Map((await q(pool, "select id, coalesce(email, phone, 'Deleted account') name, staff is not null or role = 'admin' team from users where id = any($1)", [[...new Set(steps.map((s) => s.actor).filter(Boolean))]])).map((u) => [u.id, u]));
     await looked(pool, me.id, "orders.viewed", k.user_id ? [k.user_id] : []);
-    return { id: k.id, brandId: k.brand_id, brandName: k.brand, suspended: k.brand_status === "suspended", owner: k.owner, who: k.who, userId: k.user_id, code: k.code, at: k.created_at, shared: !!k.sharer_id, rates: { userBps: k.user_bps, sharerBps: k.sharer_bps, feeBps: k.platform_bps, orderCapPaise: k.order_cap_paise, holdDays: k.hold_days },
-      stall: k.oid ? { id: k.oid, place: k.place, status: k.ostatus, payment: k.payment, handover: k.handover, method: k.method, paymentRef: k.payment_ref, amountPaise: k.said, offeredPaise: k.offered_paise, reason: k.oreason, expiresAt: k.expires_at } : null, sales: sales as any, reports: reports as any,
+    return { id: k.id, brandId: k.brand_id, brandName: k.brand, suspended: k.brand_status === "suspended", owner: k.owner, who: k.who, userId: k.user_id, code: k.code, at: k.created_at, shared: !!k.sharer_id, rates: { userBps: k.user_bps, sharerBps: k.sharer_bps, feeBps: k.platform_bps, orderCapPaise: k.order_cap_paise, holdDays: k.hold_days, minOrderPaise: k.min_order_paise, flatPaise: k.flat_paise, version: k.offer_version },
+      stall: k.oid ? { id: k.oid, place: k.place, startedBy: k.started_by, items: k.items, status: k.ostatus, payment: k.payment, handover: k.handover, method: k.method, paymentRef: k.payment_ref, amountPaise: k.said, offeredPaise: k.offered_paise, reason: k.oreason, expiresAt: k.expires_at } : null, sales: sales as any, reports: reports as any,
       steps: [{ at: k.created_at, what: k.in_person ? "visit.scan" : "visit.link", by: k.who, role: "customer" as const, data: null }, ...steps.map((s) => { const n = names.get(s.actor); return { at: s.at, what: s.what, by: n?.name ?? null, role: !s.actor ? "system" as const : s.actor === k.user_id ? "customer" as const : n?.team ? "team" as const : "seller" as const, data: s.data }; })] };
   });
 }

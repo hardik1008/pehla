@@ -5,18 +5,19 @@ import { imageUrl, Star } from "@cashvapas/web-ui/art";
 import { Copy, Field, Switch } from "@cashvapas/web-ui/form";
 import { api } from "@cashvapas/web-ui/api";
 import { CATEGORIES, PALETTES, type Category } from "@cashvapas/shared";
+import { Listed, Reach } from "./publish";
 import { SITE, useBusiness } from "./shell";
 export function PageTab() {
   const { s: { brand: b }, reload } = useBusiness(), [error, setError] = useState(""), [busy, setBusy] = useState(false), [reviews, setReviews] = useState<Review[]>([]), [at, setAt] = useState<string>(), [reply, setReply] = useState("");
   const load = useCallback(() => { api.brand(b.slug).then((d) => setReviews(d.reviews), () => {}); }, [b.slug]);
   useEffect(load, [load]);
   const run = async (f: () => Promise<unknown>) => { setBusy(true); setError(""); try { await f(); await reload(); } catch (e) { setError((e as Error).message); } finally { setBusy(false); } };
-  const url = `${SITE}/b/${b.slug}/traction`, seen = b.status === "approved";
+  const url = `${SITE}/b/${b.slug}/traction`, seen = b.status === "approved" && b.listing === "published";
   return <><div className="head"><h1>Your page</h1>{seen && <a className="btn ghost" href={`${SITE}/b/${b.slug}`} target="_blank" rel="noopener">See it as a shopper</a>}</div>{error && <p role="alert" className="error">{error}</p>}
     <section className="panel"><div className="split"><h2>Photos</h2><label className="btn" style={{ position: "relative", overflow: "hidden" }}>{busy ? "Uploading…" : "Add photos"}<input type="file" accept="image/jpeg,image/png,image/webp" multiple className="sr" disabled={busy} onChange={(e) => { const files = [...(e.target.files ?? [])]; e.target.value = ""; run(async () => { for (const f of files) await api.addPhoto(f); }); }} /></label></div>
     <p>Square photos of the product work best. The first one is what shoppers see in the list.</p>
     {b.photos.length > 0 && <ul className="album">{b.photos.map((id, i) => <li key={id}><img className="photo" src={imageUrl(id, true)} alt={`Photo ${i + 1}`} /><div className="split">{i ? <button className="link" disabled={busy} onClick={() => run(() => api.arrangePhotos([id, ...b.photos.filter((p) => p !== id)]))}>Use first</button> : <span className="soft">Main photo</span>}<button className="link" disabled={busy} onClick={() => run(() => api.arrangePhotos(b.photos.filter((p) => p !== id), id))}>Remove</button></div></li>)}</ul>}</section>
-    <Details />
+    <Listed /><Details /><Reach />
     {seen && <section className="panel"><h2>Share your page</h2><p>Put this link in your bio, in your chats or on a poster.</p><Copy label="Link to your page" value={`${SITE}/b/${b.slug}`} /></section>}
     <section className="panel"><h2>Numbers you can show investors</h2><p>A page with your orders, buyers and repeat rate from Cashvapas. We count them, so people can trust them.</p>
     <Switch name="Share my numbers" about="Anyone with the link can see them" on={b.traction} onChange={() => run(() => api.shareTraction(!b.traction))} />{b.traction && <><Copy label="Link to your numbers" value={url} /><a href={url} target="_blank" rel="noopener" className="link">See the page</a></>}</section>

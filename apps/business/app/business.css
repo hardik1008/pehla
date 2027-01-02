@@ -37,3 +37,6 @@ main#main.open{max-width:1180px;margin:auto;padding-inline:0;align-content:cente
 @media(max-width:560px){.worked{grid-template-columns:1fr}.worked dl{display:flex;justify-content:space-between;align-items:baseline}}
 @media(max-width:420px){.places li{grid-template-columns:96px minmax(0,1fr);gap:14px;align-items:start}.places form{grid-column:1/-1}.counter li>.acts .btn:first-child{width:100%}}
 @media(max-width:360px){.dock a{font-size:12px}main#main:not(.gate,.open){padding-inline:14px}.quick>*{padding:14px}.bar{padding:0 14px}.bar .wordmark{font-size:19px}}
+.preview{display:grid;gap:10px;padding:18px 20px;border-radius:14px;box-shadow:inset 0 0 0 1.5px var(--line)}.preview small{color:var(--soft)}.gives{font-size:26px;font-weight:750;color:var(--redtext)}
+fieldset.plain{display:grid;gap:4px}.agree{align-items:center;min-height:44px;cursor:pointer}.sale .qr{max-width:320px;margin-inline:auto}.progress [role=status]{font-size:15px}
+.counter .lines{gap:6px}.counter .lines li{display:flex;gap:16px;padding:0;border:0}

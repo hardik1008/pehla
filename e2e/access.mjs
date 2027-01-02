@@ -25,9 +25,9 @@ try {
   const boss = await open(); await team(boss, "admin@campus.example"); await boss.getByRole("link", { name: "Team", exact: true }).click(); await boss.getByRole("heading", { name: "Team", exact: true }).waitFor();
   await boss.getByLabel("Work email").fill(ops); await boss.getByRole("button", { name: "Add to the team" }).click(); await shot(boss, "a1-ask"); await boss.locator("dialog").getByRole("button", { name: "Give role" }).click(); await boss.locator(".rows").getByText(ops).waitFor(); await shot(boss, "a2-team");
   step = "operations sees only its work"; const o = await open(); await team(o, ops); await o.getByRole("heading", { name: "Overview" }).waitFor();
-  const menu = await side(o); expect(JSON.stringify(menu) === JSON.stringify(["Overview", "To review", "Stores", "Deals", "Orders", "People", "Messages", "Product reviews"]), `operations sees ${menu}`); await shot(o, "a3-ops");
+  const menu = await side(o); expect(JSON.stringify(menu) === JSON.stringify(["Overview", "To review", "Stores", "Deals", "Orders", "People", "Patterns", "Messages", "Product reviews"]), `operations sees ${menu}`); await shot(o, "a3-ops");
   for (const path of ["/payouts", "/gifts", "/team", "/growth", "/campuses", "/activity", "/stores/new"]) { await o.goto(admin + path); await o.getByRole("heading", { name: "Not part of your role" }).waitFor(); } await shot(o, "a4-denied");
-  expect((await post(o, admin, "/v1/admin/payouts/pause", { on: true })).status === 403, "operations can pause withdrawals"); expect((await side(boss)).length === 17, `super admin sees ${await side(boss)}`);
+  expect((await post(o, admin, "/v1/admin/payouts/pause", { on: true })).status === 403, "operations can pause withdrawals"); expect((await side(boss)).length === 18, `super admin sees ${await side(boss)}`);
   step = "owner signs up"; const f = await open(390); await enter(f, biz, owner); await f.getByRole("heading", { name: "How do you sell?" }).waitFor();
   await post(f, biz, "/v1/studio/brand", { name, tagline: "Hot chaat by the gate", category: "food", palette: 2, websiteUrl: "https://wa.me/919811122233" });
   await post(f, biz, "/v1/studio/offers", { title: "Cashback on every plate", landingUrl: "https://wa.me/919811122233", publicBps: 1000, memberBps: 1500, sharerBps: 500, orderCapPaise: 1000_00, holdDays: 7, budgetPaise: 5000_00 });

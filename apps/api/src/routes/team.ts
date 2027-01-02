@@ -44,7 +44,7 @@ export async function teamRoutes(app: FastifyInstance) {
     const b = await myBrand((await requireUser(req)).id);
     const [people, activity] = await Promise.all([
       q(pool, `select id, email, joined_at "joinedAt" from brand_members where brand_id = $1 order by created_at`, [b.id]),
-      q(pool, `select a.id::text, a.action, a.created_at at, coalesce(u.email, u.phone, 'Deleted account') who, v.external_id "orderRef", v.amount_paise "amountPaise", p.email person
+      q(pool, `select a.id::text, a.action, a.data, a.created_at at, coalesce(u.email, u.phone, 'Deleted account') who, v.external_id "orderRef", v.amount_paise "amountPaise", p.email person
         from brand_activity a join users u on u.id = a.actor_id left join conversions v on v.id = a.target and v.brand_id = a.brand_id left join users p on a.action = 'member.removed' and p.id = a.target
         where a.brand_id = $1 order by a.id desc limit 50`, [b.id])]);
     return { people, activity };

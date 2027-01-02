@@ -204,7 +204,7 @@ test("a store that goes quiet is judged by its own history", async () => {
 // ---------- Missing orders ----------
 const report = (me: Me, click: string, orderRef = "M1", amountPaise = 500_00) => me.call("POST", "/v1/missing", { clickId: click, orderRef, amountPaise });
 const late = () => pool.query("update missing_orders set decide_by = now() - interval '1 second' where status = 'open'");
-const team = async (click: string, approve = true) => admin.call("POST", `/v1/admin/missing/${(await q(pool, "select id from missing_orders where click_id = $1 order by created_at desc limit 1", [click]))[0].id}`, approve ? { approve } : { approve, reason: "No proof of this order" });
+const team = async (click: string, approve = true) => admin.call("POST", `/v1/admin/missing/${(await q(pool, "select id from missing_orders where click_id = $1 order by created_at desc limit 1", [click]))[0].id}`, approve ? { approve, code: "payment_seen" } : { approve, code: "no_payment", reason: "No proof of this order" });
 test("silence never pays: an unanswered report goes to our team after the deadline, and counts against the seller", async () => {
   await certifyShopify(); const me = await login(), click = clickIn((await shop(me)).url), stranger = await login();
   expect((await report(stranger, click)).statusCode).toBe(404); expect((await report(me, click)).statusCode).toBe(200); expect((await report(me, click, "M2")).json().code).toBe("reported");
@@ -229,11 +229,11 @@ test("declining needs a reason, and the shopper can ask our team", async () => {
   await certifyShopify(); const me = await login(), other = await login(); await report(me, clickIn((await shop(me)).url));
   const [m] = await q(pool, "select id from missing_orders where user_id = $1", [me.user.id]), no = (who: Me, body: object) => who.call("POST", `/v1/studio/missing/${m.id}`, body);
   expect((await no(founder, { approve: false })).statusCode).toBe(400); expect((await no(other, { approve: false, reason: "not mine at all" })).statusCode).toBe(404);
-  expect((await me.call("POST", `/v1/missing/${m.id}/escalate`, {})).statusCode).toBe(404); await no(founder, { approve: false, reason: "We have no such order." });
+  expect((await me.call("POST", `/v1/missing/${m.id}/escalate`, {})).statusCode).toBe(404); await no(founder, { approve: false, code: "no_payment", reason: "We have no such order." });
   await late(); await settleOverdue(); expect(await pending(me)).toBe(0);
   expect((await other.call("POST", `/v1/missing/${m.id}/escalate`, {})).statusCode).toBe(404); expect((await me.call("POST", `/v1/missing/${m.id}/escalate`, {})).statusCode).toBe(200);
   expect((await no(founder, { approve: false, reason: "Still no such order." })).statusCode).toBe(409); expect((await admin.call("GET", "/v1/admin/queue")).json().missing.filter((x: any) => x.id === m.id)).toHaveLength(1);
-  await admin.call("POST", `/v1/admin/missing/${m.id}`, { approve: true }); expect(await pending(me)).toBe(50_00); await ledgerIsSound();
+  await admin.call("POST", `/v1/admin/missing/${m.id}`, { approve: true, code: "payment_seen" }); expect(await pending(me)).toBe(50_00); await ledgerIsSound();
 });
 test("someone whose reports keep being refused has to write to us, and a flood of reports raises an alarm", async () => {
   await certifyShopify(); const me = await login();
@@ -269,7 +269,7 @@ test("chat order: a silent seller is never taken as yes, and a no goes to our te
   const b = await visitChat(me); await paidChat(me, b.click, 900_00); const { id } = await claimOf(b.click);
   await founder.call("POST", `/v1/studio/missing/${id}`, { approve: false, reason: "No payment from them." });
   expect((await paidChat(me, b.click, 900_00)).json().code).toBe("answered"); expect((await me.call("GET", "/v1/visits")).json().visits.map((x: any) => x.clickId)).not.toContain(b.click);
-  await me.call("POST", `/v1/missing/${id}/escalate`, {}); await admin.call("POST", `/v1/admin/missing/${id}`, { approve: true }); expect(await pending(me)).toBe(140_00); await ledgerIsSound();
+  await me.call("POST", `/v1/missing/${id}/escalate`, {}); await admin.call("POST", `/v1/admin/missing/${id}`, { approve: true, code: "payment_seen" }); expect(await pending(me)).toBe(140_00); await ledgerIsSound();
 });
 test("chat order: a seller can't settle it with a tiny amount, and one purchase under two codes gets a person", async () => {
   await chatShop(); const me = await login(), a = await visitChat(me); await paidChat(me, a.click, 500_00);
@@ -297,7 +297,7 @@ test("chat order: we ask the shopper once the next day, unless it's already sort
 
 const orderOf = async (click: string) => (await q(pool, "select * from conversions where click_id = $1 order by created_at limit 1", [click]))[0];
 const dispute = (me: Me, id: string, body: object = {}) => me.call("POST", `/v1/orders/${id}/dispute`, { note: "I still have it.", ...body });
-const settle = (id: string, approve = true) => admin.call("POST", `/v1/admin/missing/${id}`, approve ? { approve } : { approve, reason: "The seller sent proof." });
+const settle = (id: string, approve = true) => admin.call("POST", `/v1/admin/missing/${id}`, approve ? { approve, code: "payment_seen" } : { approve, code: "no_payment", reason: "The seller sent proof." });
 test("dispute: an order wrongly marked returned comes back once, and the seller can't undo it", async () => {
   await chatShop(); const me = await login(), v = await visitChat(me); await typeIn(v.code, 500_00); const { id } = await orderOf(v.click), cancel = () => founder.call("POST", `/v1/studio/orders/${id}/cancel`, {});
   await cancel(); expect(await pending(me)).toBe(0); expect((await me.call("GET", "/v1/wallet")).json().conversions[0]).toMatchObject({ canDispute: true, checking: false });

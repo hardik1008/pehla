@@ -6,12 +6,12 @@ import { api } from "@cashvapas/web-ui/api";
 import { useUser } from "@cashvapas/web-ui/user";
 import { BUSINESS_URL } from "@/lib/links";
 import { Icon } from "./icon";
-const PLACES = [["/", "Home", "home"], ["/explore", "Explore", "explore"], ["/wallet", "Wallet", "wallet"], ["/profile", "Profile", "profile"]] as const;
-/** The four main places: along the top on a computer, and under the thumb on a phone. */
+const PLACES = [["/", "Home", "home"], ["/explore", "Explore", "explore"], ["/orders", "Orders", "orders"], ["/wallet", "Wallet", "wallet"], ["/profile", "Profile", "profile"]] as const;
+/** The five main places: along the top on a computer, and under the thumb on a phone. */
 export function Header() {
   const { user } = useUser(), path = usePathname(), [unread, setUnread] = useState(0);
   useEffect(() => { if (!user || path === "/updates") return setUnread(0); api.notifications().then((n) => setUnread(n.unread), () => {}); }, [user, path]);
-  const here = (href: string) => (path === href || (href === "/wallet" && path.startsWith("/orders")) || (href === "/explore" && path.startsWith("/p/")) || (href === "/profile" && /^\/(account|sharing|support|delete-account)/.test(path)) ? "page" as const : undefined);
+  const here = (href: string) => (path === href || (href === "/orders" && path.startsWith("/orders/")) || (href === "/explore" && path.startsWith("/p/")) || (href === "/profile" && /^\/(account|sharing|support|delete-account)/.test(path)) ? "page" as const : undefined);
   return <><header className="top"><Link href="/" className="wordmark" aria-label="Cashvapas, home">Cashvapas</Link>
     <nav className="places" aria-label="Main">{PLACES.map(([href, name]) => <Link key={href} href={href} aria-current={here(href)}>{name}</Link>)}</nav>
     <div className="tools">{user?.role === "admin" && <a className="wide" href={process.env.NEXT_PUBLIC_ADMIN_URL ?? "http://localhost:3001"}>Admin</a>}<a className={user ? "wide" : "roomy"} href={BUSINESS_URL}>For founders</a>

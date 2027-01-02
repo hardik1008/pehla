@@ -45,6 +45,7 @@ node e2e/startups.mjs  # a startup the team adds, until shoppers see it
 node e2e/deals.mjs     # deals the team adds by hand
 node e2e/stores.mjs    # Amazon and Flipkart, tracked deals, points and gift cards
 node e2e/access.mjs    # roles: one sale seen from all three apps, and who is kept out
+node e2e/rules.mjs     # a new startup's whole first week: offer rules, a seller's code, collecting later, patterns
 node e2e/auth.mjs      # phone codes and passkeys
 node e2e/push.mjs      # browser notifications
 node e2e/money.mjs     # top-ups, sponsored places and withdrawals, see docs/PAYMENTS.md
@@ -55,4 +56,8 @@ node e2e/empty.mjs     # every page on a database with nothing in it: run pnpm m
 ## Put it online
 `./deploy/start.sh` runs everything on one server and prints what is still missing for a public launch. Start with the [launch and funding plan](docs/LAUNCH-PLAN.md), then read [putting it online](docs/DEPLOY.md), [real money](docs/PAYMENTS.md) and [app stores](docs/APP-STORES.md).
 
-Also see [architecture](docs/ARCHITECTURE.md), [environments and sample data](docs/ENVIRONMENTS.md), [where every number comes from](docs/METRICS.md), [the three apps and who can do what](docs/THREE-APPS.md), [store integration](docs/INTEGRATION.md), [push setup](docs/PUSH.md), [WhatsApp setup](docs/WHATSAPP.md), [big stores](docs/BIG-STORES.md), [comparison with CashKaro](docs/COMPARISON.md) and the [prompt pack](docs/PROMPTS.md).
+**Want to try it all?** Follow the [test guide](docs/TEST-GUIDE.md).
+
+**Is it ready?** [Launch readiness](docs/LAUNCH-READINESS.md) says what was proven and what stops a launch. With it go the [pilot plan](docs/PILOT.md), [runbooks](docs/RUNBOOKS.md), [known issues](docs/KNOWN-ISSUES.md) and the [changelog](CHANGELOG.md).
+
+Also see [money rules](docs/MONEY-RULES.md), [orders and QR codes](docs/ORDERS-DESIGN.md), [security and privacy](docs/SECURITY.md), [architecture](docs/ARCHITECTURE.md), [environments and sample data](docs/ENVIRONMENTS.md), [where every number comes from](docs/METRICS.md), [the three apps and who can do what](docs/THREE-APPS.md), [store integration](docs/INTEGRATION.md), [push setup](docs/PUSH.md), [WhatsApp setup](docs/WHATSAPP.md), [big stores](docs/BIG-STORES.md), [comparison with CashKaro](docs/COMPARISON.md) and the [prompt pack](docs/PROMPTS.md).

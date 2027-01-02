@@ -25,7 +25,7 @@ export type EventMap = {
   "brand.approved": { brand: string };
   "brand.suspended": { brand: string; why: string };
   "brand.details": { brand: string; ok: boolean; why: string };
-  "offer.decided": { brand: string; offer: string; ok: boolean };
+  "offer.decided": { brand: string; offer: string; ok: boolean; why?: string };
   "takeout.paid": { brand: string; paise: number; upi: string };
   "takeout.failed": { brand: string; paise: number; why: string };
   "ticket.reply": { id: string; selling: boolean };
@@ -39,6 +39,10 @@ export type EventMap = {
   "order.amount": Money & { said: number; id?: string };
   "order.declined": { brand: string; why: string; id?: string };
   "order.report": Money & { code: string };
+  "order.handed": { brand: string; part: boolean; id: string };
+  "brand.changes": { brand: string; why: string };
+  "brand.rejected": { brand: string; why: string };
+  "flag.acted": { why: string };
   "drop.new": { brand: string; slug: string; bps: number; slots: number; startsAt: string };
   "push.test": Record<string, never>;
   "security.login": { device: string };
@@ -48,7 +52,7 @@ export type EventMap = {
 export type EventType = keyof EventMap;
 const TOPIC: Record<EventType, PushTopic | null> = {
   "cashback.tracked": "cashback", "cashback.unlocked": "cashback", "cashback.reversed": "cashback", "payout.paid": "payouts", "payout.failed": "payouts", "gift.sent": "payouts", "gift.failed": "payouts",
-  "brand.first_order": "selling", "brand.low_funds": "selling", "drop.soon": "drops", "drop.new": "drops", "cashback.reduced": "cashback", "brand.hidden": "selling", "brand.back": "selling", "brand.added": "selling", "brand.approved": "selling", "brand.suspended": "selling", "brand.details": "selling", "offer.decided": "selling", "takeout.paid": "selling", "takeout.failed": "selling", "ticket.reply": null, "brand.invited": "selling", "brand.topped_up": "selling", "missing.reported": "selling", "missing.declined": "cashback", "order.claimed": "selling", "order.corrected": "cashback", "chat.ask": "cashback", "order.placed": "selling", "order.report": "selling", "order.amount": "cashback", "order.declined": "cashback", "push.test": null, "security.login": null, "security.changed": null,
+  "brand.first_order": "selling", "brand.low_funds": "selling", "drop.soon": "drops", "drop.new": "drops", "cashback.reduced": "cashback", "brand.hidden": "selling", "brand.back": "selling", "brand.added": "selling", "brand.approved": "selling", "brand.suspended": "selling", "brand.details": "selling", "offer.decided": "selling", "takeout.paid": "selling", "takeout.failed": "selling", "ticket.reply": null, "brand.invited": "selling", "brand.topped_up": "selling", "missing.reported": "selling", "missing.declined": "cashback", "order.claimed": "selling", "order.corrected": "cashback", "chat.ask": "cashback", "order.placed": "selling", "order.report": "selling", "order.amount": "cashback", "order.declined": "cashback", "order.handed": "cashback", "brand.changes": "selling", "brand.rejected": "selling", "flag.acted": null, "push.test": null, "security.login": null, "security.changed": null,
 };
 export const topicOf = (type: string | null): PushTopic | "other" => (type && TOPIC[type as EventType]) || "other";
 // These can't wait for morning: a drop is about to start, or money didn't arrive.
@@ -59,7 +63,7 @@ export function pushTime(type: EventType, now = new Date()): Date {
   if (URGENT.has(type) || (h >= 8 && h < 22)) return now;
   return new Date(Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth(), ist.getUTCDate() + (h >= 22 ? 1 : 0), 8) - 330 * 60_000);
 }
-const EMAILED = new Set<EventType>(["brand.approved", "brand.suspended", "brand.details", "offer.decided", "takeout.paid", "takeout.failed", "ticket.reply", "brand.added", "brand.invited", "brand.topped_up", "cashback.unlocked", "payout.paid", "payout.failed", "gift.sent", "gift.failed", "brand.first_order", "brand.low_funds", "drop.soon", "security.login", "security.changed", "brand.hidden", "missing.reported", "missing.declined", "order.claimed", "order.corrected", "order.report", "order.declined"]);
+const EMAILED = new Set<EventType>(["brand.approved", "brand.changes", "brand.rejected", "flag.acted", "brand.suspended", "brand.details", "offer.decided", "takeout.paid", "takeout.failed", "ticket.reply", "brand.added", "brand.invited", "brand.topped_up", "cashback.unlocked", "payout.paid", "payout.failed", "gift.sent", "gift.failed", "brand.first_order", "brand.low_funds", "drop.soon", "security.login", "security.changed", "brand.hidden", "missing.reported", "missing.declined", "order.claimed", "order.corrected", "order.report", "order.declined"]);
 const time = (iso: string, o: Intl.DateTimeFormatOptions) => new Date(iso).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", ...o });
 
 const COPY: { [K in EventType]: (d: EventMap[K]) => { title: string; body: string; href: string } } = {
@@ -73,7 +77,7 @@ const COPY: { [K in EventType]: (d: EventMap[K]) => { title: string; body: strin
   "brand.approved": (d) => ({ title: `${d.brand} is approved`, body: "Shoppers can see you once your offer is approved, your orders are connected and you have funds.", href: "/studio" }),
   "brand.suspended": (d) => ({ title: `${d.brand} is suspended`, body: `${d.why} Shoppers can’t see it, and cashback waits until we’ve sorted this out. Write to us from Help.`, href: "/studio" }),
   "brand.details": (d) => d.ok ? { title: `${d.brand}’s new details are live`, body: "Shoppers see them from now on.", href: "/studio" } : { title: "Your new details weren’t approved", body: `${d.why} Shoppers still see the old ones.`, href: "/studio" },
-  "offer.decided": (d) => d.ok ? { title: "Your offer is approved", body: `“${d.offer}” at ${d.brand} can now go live.`, href: "/studio" } : { title: "Your offer wasn’t approved", body: `“${d.offer}” at ${d.brand}. Write to us from Help if you’d like to know why, or change it and send it again.`, href: "/studio" },
+  "offer.decided": (d) => d.ok ? { title: "Your offer is approved", body: `“${d.offer}” at ${d.brand} can now go live.`, href: "/studio" } : { title: "Your offer wasn’t approved", body: `“${d.offer}” at ${d.brand}. ${d.why ? `We said: ${d.why} You can change it and send it again.` : "Write to us from Help if you’d like to know why, or change it and send it again."}`, href: "/studio" },
   "takeout.paid": (d) => ({ title: `${inr(d.paise)} sent back to you`, body: `We paid ${d.upi} from ${d.brand}’s funds.`, href: "/studio" }),
   "takeout.failed": (d) => ({ title: "We couldn’t send your money", body: `${inr(d.paise)} is back in ${d.brand}’s funds. ${d.why}`, href: "/studio" }),
   "ticket.reply": (d) => ({ title: "We’ve answered you", body: "Open your message to read our reply.", href: d.selling ? `/studio/support/${d.id}` : `/support/${d.id}` }),
@@ -88,6 +92,10 @@ const COPY: { [K in EventType]: (d: EventMap[K]) => { title: string; body: strin
   "order.amount": (d) => ({ title: `${d.brand} says it was ${inr(d.paise)}`, body: `You entered ${inr(d.said)}. Agree to their amount to get your cashback, or ask us to check.`, href: d.id ? `/orders/${d.id}` : "/wallet" }),
   "order.declined": (d) => ({ title: `${d.brand} didn’t confirm your order`, body: `They said: ${d.why} If you paid, ask us to check.`, href: d.id ? `/orders/${d.id}` : "/wallet" }),
   "order.report": (d) => ({ title: `Did you get ${inr(d.paise)}?`, body: `A customer with code ${d.code} says they paid ${d.brand}. Answer within 72 hours, or our team will decide.`, href: "/studio" }),
+  "order.handed": (d) => ({ title: d.part ? `${d.brand} handed over part of your order` : `${d.brand} says you have your order`, body: "If that’s not right, open the order and ask for help.", href: `/orders/${d.id}` }),
+  "brand.changes": (d) => ({ title: `${d.brand} needs a few changes`, body: `${d.why} Change it, then send it to us again.`, href: "/studio" }),
+  "brand.rejected": (d) => ({ title: `We can’t list ${d.brand}`, body: `${d.why} If you think that’s wrong, ask us to look again from Help.`, href: "/studio" }),
+  "flag.acted": (d) => ({ title: "We looked at your account", body: `${d.why} If you think that’s wrong, ask us to look again from Help.`, href: "/support" }),
   "drop.new": (d) => ({ title: `${d.brand} has a drop coming`, body: `${pct(d.bps)} back for the first ${d.slots} buyers, on ${time(d.startsAt, { day: "numeric", month: "long", hour: "numeric", minute: "2-digit" })}.`, href: `/b/${d.slug}` }),
   "payout.paid": (d) => ({ title: `${inr(d.paise)} sent to your UPI`, body: `We paid ${d.upi}.`, href: "/wallet" }),
   "gift.sent": (d) => ({ title: `Your ${inr(d.paise)} ${d.shop} gift card is ready`, body: "Open your wallet to see the code.", href: "/wallet" }),

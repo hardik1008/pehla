@@ -23,6 +23,8 @@ Every figure is counted from the database when the page is opened. None is typed
 | Came back | People with more than one order ÷ everyone with one, all time |
 | Tracked automatically | Orders nobody had to report missing ÷ all orders, 30 days |
 | People | Accounts that aren't deleted |
+| Patterns waiting | `risk_flags` nobody has decided. A pattern is a count, not a verdict, and each one says what was counted |
+| Messages waiting | Open `tickets` |
 
 The **Growth** page is stricter. It also leaves out founders buying from their own startup, so its sales can be lower than the overview's.
 
@@ -39,6 +41,7 @@ The **Growth** page is stricter. It also leaves out founders buying from their o
 | Ready to withdraw, on its way | Their ledger accounts |
 | Earned so far | Cashback and sharing rewards of confirmed orders. Points aren't money, so they're apart |
 | Orders, startups, saved, reviews | Their own rows |
+| Your orders | `order_book`: a sale, or a bill that isn't a sale yet. The amount has refunds taken off |
 | Sharing: visits, orders, earned | Visits and orders that came through their link |
 | Most popular | Each person who visited an offer in 7 days is 1 point and each buyer 20, plus a head start in its first 14 days |
 

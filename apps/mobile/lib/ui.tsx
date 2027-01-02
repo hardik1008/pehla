@@ -27,9 +27,9 @@ export const Trail = ({ steps }: { steps: { what: string; when?: string; state?:
   <Text style={{ flex: 1, paddingBottom: 12 }}>{x.what}</Text><Text v="soft">{x.when}</Text></View>; })}</View>;
 export const Row = ({ title, sub, children, onPress }: { title: string; sub?: string; children?: React.ReactNode; onPress?: () => void }) => { const inner = <><View style={{ flex: 1 }}><Text v="semi">{title}</Text>{!!sub && <Text v="soft">{sub}</Text>}</View>{children}</>, st = { flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 13, borderTopWidth: 1, borderColor: color.line } as const; return onPress ? <Pressable accessibilityRole="button" onPress={onPress} style={st}>{inner}</Pressable> : <View style={st}>{inner}</View>; };
 export const Link = ({ title, onPress }: { title: string; onPress: () => void }) => <Pressable accessibilityRole="button" onPress={onPress} style={{ minHeight: 44, justifyContent: "center", alignSelf: "flex-start" }}><Text v="semi" style={{ color: color.redText, textDecorationLine: "underline" }}>{title}</Text></Pressable>;
-export function Button({ title, onPress, busy, disabled, light }: { title: string; onPress: () => void; busy?: boolean; disabled?: boolean; light?: boolean }) {
+export function Button({ title, onPress, busy, disabled, light, label }: { title: string; /** What a screen reader says, when the title alone isn't enough. */ label?: string; onPress: () => void; busy?: boolean; disabled?: boolean; light?: boolean }) {
   const off = disabled || busy;
-  return <Pressable accessibilityRole="button" accessibilityState={{ disabled: !!off, busy: !!busy }} disabled={off} onPress={() => { tap(); onPress(); }}
+  return <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled: !!off, busy: !!busy }} disabled={off} onPress={() => { tap(); onPress(); }}
     style={({ pressed }) => [s.btn, light && { backgroundColor: "#fff", borderWidth: 1.5, borderColor: color.line }, off && { opacity: 0.55 }, pressed && { transform: [{ scale: 0.975 }] }]}>
     {busy ? <ActivityIndicator color={light ? color.ink : "#fff"} /> : <Text v="semi" style={{ color: light ? color.ink : "#fff", fontSize: 17, textAlign: "center" }}>{title}</Text>}</Pressable>;
 }

@@ -19,5 +19,6 @@ export async function mySales(userId: string): Promise<{ id: string; name: strin
 /** Owners and employees can't earn cashback from, share, or review the startup they sell for. `b` and `u` are SQL for its id and theirs. */
 export const WORKS_FOR = (b: string, u: string) => `exists (select 1 from brand_members wf where wf.brand_id = ${b} and wf.user_id = ${u})`;
 
-export type Did = "sale.added" | "sale.returned" | "member.invited" | "member.joined" | "member.declined" | "member.removed" | "member.left";
-export const did = async (db: Db, brandId: string, actor: string, action: Did, target: string) => { await q(db, "insert into brand_activity (brand_id, actor_id, action, target) values ($1,$2,$3,$4)", [brandId, actor, action, target]); };
+export type Did = "sale.added" | "sale.returned" | "member.invited" | "member.joined" | "member.declined" | "member.removed" | "member.left"
+  | "sale.started" | "sale.handed" | "offer.added" | "offer.changed" | "offer.live" | "offer.paused" | "offer.archived" | "place.added" | "place.changed" | "place.code" | "page.details" | "page.contact" | "page.published" | "page.hidden" | "page.archived" | "page.sent" | "store.connected" | "money.takeout" | "items.changed";
+export const did = async (db: Db, brandId: string, actor: string, action: Did, target: string, data: object = {}) => { await q(db, "insert into brand_activity (brand_id, actor_id, action, target, data) values ($1,$2,$3,$4,$5)", [brandId, actor, action, target, data]); };

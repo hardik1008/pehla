@@ -1,7 +1,7 @@
 import type pg from "pg";
 import { q, tx } from "./db";
 /** Nobody changes these after the fact. Triggers refuse it too, but the running app isn't allowed to remove a trigger either. */
-const ONLY_ADDED_TO = ["entries", "journals", "audit_log", "brand_activity", "order_events"];
+const ONLY_ADDED_TO = ["entries", "journals", "audit_log", "brand_activity", "order_events", "offer_terms", "old_codes"];
 /** Gives the running app a sign-in of its own: it can use the data, but not change tables, drop them or rewrite the books. Runs after every update, so new tables are covered. */
 export async function setUpAppRole(appUrl: string) {
   const u = new URL(appUrl), name = decodeURIComponent(u.username), password = decodeURIComponent(u.password);

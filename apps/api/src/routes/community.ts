@@ -8,6 +8,7 @@ import { pool, q, tx } from "../db";
 import { conflict, notFound } from "../errors";
 import { balance } from "../ledger";
 import { escalateMissing, reportMissing } from "../missing";
+import { VISIBLE } from "../rewards";
 import { note } from "../order-log";
 const Slug = z.object({ slug: z.string().max(80) }), Id = z.object({ id: z.uuid() });
 const CARD = "b.id, b.slug, b.name, b.tagline, b.category, b.palette, b.photos, b.customers, b.rating_sum, b.rating_count, b.kind, b.reward";
@@ -18,8 +19,8 @@ export async function communityRoutes(app: FastifyInstance) {
     const u = await requireUser(req);
     const [backed, saved] = await Promise.all([
       q(pool, `select ${CARD}, c.number, c.created_at since, (select count(*) from conversions v where v.brand_id = b.id and v.user_id = $1 and v.status <> 'reversed') orders, r.rating, r.body
-        from customers c join brands b on b.id = c.brand_id left join reviews r on r.brand_id = b.id and r.user_id = $1 where c.user_id = $1 and b.status = 'approved' order by c.created_at desc limit 200`, [u.id]),
-      q(pool, `select ${CARD}, (select max(o.public_bps) from offers o where o.brand_id = b.id and o.status = 'live') bps from saves s join brands b on b.id = s.brand_id where s.user_id = $1 and b.status = 'approved' and (b.in_app or not $2::boolean) order by s.created_at desc limit 200`, [u.id, fromApp(req)])]);
+        from customers c join brands b on b.id = c.brand_id left join reviews r on r.brand_id = b.id and r.user_id = $1 where c.user_id = $1 and ${VISIBLE} order by c.created_at desc limit 200`, [u.id]),
+      q(pool, `select ${CARD}, (select max(o.public_bps) from offers o where o.brand_id = b.id and o.status = 'live') bps from saves s join brands b on b.id = s.brand_id where s.user_id = $1 and ${VISIBLE} and (b.in_app or not $2::boolean) order by s.created_at desc limit 200`, [u.id, fromApp(req)])]);
     // An order that was sent back doesn't make someone a customer.
     return { backed: backed.filter((r) => r.orders > 0).map((r) => ({ brand: brandCard(r), number: r.number, since: r.since, orders: r.orders, review: r.rating ? { rating: r.rating, body: r.body } : null })), saved: saved.map((r) => ({ brand: brandCard(r), publicBps: r.bps })) };
   });
@@ -67,7 +68,7 @@ export async function communityRoutes(app: FastifyInstance) {
   /** Everything we hold about someone, in one file they can keep. */
   app.get("/v1/account/export", async (req) => {
     const { user: u } = await requireConfirmed(req), list = (sql: string) => q(pool, sql, [u.id]);
-    const [[account], visits, orders, withdrawals, gifts, reviews, saved, missing, devices, work, inPerson, support] = await Promise.all([
+    const [[account], visits, orders, withdrawals, gifts, reviews, saved, missing, devices, work, inPerson, support, unfinished] = await Promise.all([
       list("select u.email, u.phone, u.name, u.is_member campus_member, c.name campus, u.whatsapp_at whatsapp_updates_since, u.created_at joined from users u left join campuses c on c.id = u.campus_id where u.id = $1"),
       list("select b.name store, k.created_at at from clicks k join brands b on b.id = k.brand_id where k.user_id = $1 order by k.created_at desc limit 20000"),
       list("select b.name store, v.external_id order_number, v.amount_paise / 100.0 rupees, v.cashback_paise / 100.0 cashback, v.reward paid_in, v.status, v.created_at at from conversions v join brands b on b.id = v.brand_id where v.user_id = $1 order by v.created_at desc"),
@@ -78,9 +79,10 @@ export async function communityRoutes(app: FastifyInstance) {
       list("select b.name store, m.order_ref order_number, m.amount_paise / 100.0 rupees, m.payment_ref payment_reference, m.note, m.status, m.created_at at from missing_orders m join brands b on b.id = m.brand_id where m.user_id = $1"),
       list("select label device, created_at signed_in, seen_at last_seen from sessions where user_id = $1"),
       list("select b.name store, m.joined_at since from brand_members m join brands b on b.id = m.brand_id where m.user_id = $1"),
-      list("select b.name store, p.name place, o.amount_paise / 100.0 rupees, o.status, o.payment, o.method paid_by, o.payment_ref payment_reference, o.created_at at from orders o join places p on p.id = o.place_id join brands b on b.id = o.brand_id where o.user_id = $1 order by o.created_at desc"),
-      list("select t.topic, m.from_team, m.body, m.created_at at from tickets t join ticket_messages m on m.ticket_id = t.id where t.user_id = $1 order by m.id")]);
-    return { account, visits, orders, withdrawals, gift_cards: gifts, reviews, saved, missing_orders: missing, devices, works_for: work, in_person_orders: inPerson, messages_to_us: support };
+      list("select b.name store, coalesce(p.name, 'Started by the seller') place, o.amount_paise / 100.0 rupees, o.status, o.payment, o.handover, (select string_agg(i.qty || ' x ' || i.name, ', ' order by i.id) from order_items i where i.order_id = o.id) items, o.method paid_by, o.payment_ref payment_reference, o.created_at at from orders o left join places p on p.id = o.place_id join brands b on b.id = o.brand_id where o.user_id = $1 order by o.created_at desc"),
+      list("select t.topic, m.from_team, m.body, m.created_at at from tickets t join ticket_messages m on m.ticket_id = t.id and not m.internal where t.user_id = $1 order by m.id"),
+      list("select data, updated_at from brand_drafts where user_id = $1")]);
+    return { account, visits, orders, withdrawals, gift_cards: gifts, reviews, saved, missing_orders: missing, devices, works_for: work, in_person_orders: inPerson, messages_to_us: support, unfinished_application: unfinished };
   });
   app.post("/v1/account/delete", async (req, reply) => {
     const { user: u } = await requireConfirmed(req), { lose } = z.object({ lose: z.number().int().min(0) }).parse(req.body);
@@ -96,7 +98,7 @@ export async function communityRoutes(app: FastifyInstance) {
       // They agreed to give up an exact amount. If it changed since, show them the new one.
       const now = accounts.reduce((n, a) => n + a.b, 0);
       if (now !== lose) throw conflict("balance_changed", "Your balance just changed. Check it and confirm again.");
-      for (const t of ["sessions", "passkeys", "devices", "notifications", "saves", "push_muted", "drop_reminders", "auth_challenges", "brand_members"]) await c.query(`delete from ${t} where user_id = $1`, [u.id]);
+      for (const t of ["sessions", "passkeys", "devices", "notifications", "saves", "push_muted", "drop_reminders", "auth_challenges", "brand_members", "brand_drafts"]) await c.query(`delete from ${t} where user_id = $1`, [u.id]);
       await c.query("delete from brand_members where email = $1", [u.email]);
       await c.query("update gift_cards set code_enc = null where user_id = $1", [u.id]);
       await c.query("update reviews set body = '' where user_id = $1", [u.id]);

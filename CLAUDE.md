@@ -8,6 +8,9 @@
 - Validate input with zod at the route. Throw `HttpError` with a message a shopper could act on.
 - Endpoints go in `packages/shared/src/client.ts` so web and mobile stay in step.
 - In-person orders change only in `apps/api/src/place-orders.ts`, and each change adds a line with `note()`. A scan, a typed amount or a payment reference never creates cashback. Screens never call an order paid on the customer's word.
+- Cashback rules live in `splitOrder` and `docs/MONEY-RULES.md`; what a visit was promised comes from its own row, never from today's offer. Items and prices on a bill come from our records.
+- A pattern in `risk.ts` counts and explains. It never blocks, holds or pays by itself.
+- Secrets and searches stay out of request logs: see `logged()` in `app.ts`.
 - New ways to connect a store are one adapter in `apps/api/src/connect/adapters.ts`, with tests for a bad signature, a repeat and a return.
 - Founder pages go in `apps/business` and shopper pages in `apps/web`. Admin pages go in `apps/admin`; neither of the other two may serve or forward them.
 - Every admin route names a permission with `requireStaff` (roles are in `packages/shared/src/access.ts`). Founder routes use `myBrand`, which refuses employees; only sales routes use `mySales`. `apps/api/test/access.test.ts` must list each new admin route.

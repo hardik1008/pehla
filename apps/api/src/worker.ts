@@ -9,6 +9,7 @@ import { checkBooks, clear, raise, selfCheck, sendAlerts } from "./ops";
 import { beat, matchBankDays } from "./safety";
 import { askChatBuyers, settleOverdue, watchSellers } from "./missing";
 import { expireOrders } from "./place-orders";
+import { watchRisk } from "./risk";
 import { confirmDue } from "./rewards";
 import { followLinks, tidyDeals } from "./deal-links";
 
@@ -30,6 +31,7 @@ async function tidy() {
   await pool.query("delete from events e where created_at < now() - interval '90 days' and not exists (select 1 from deliveries d where d.event_id = e.id and d.status <> 'done')");
   await pool.query("delete from inbound where created_at < now() - interval '90 days'");
   await pool.query("delete from early_returns where created_at < now() - interval '60 days'");
+  await pool.query("delete from brand_drafts where updated_at < now() - interval '60 days'"); // an application nobody finished
   await pool.query("delete from devices where seen_at < now() - interval '270 days'");
   await pool.query("delete from alerts where resolved_at < now() - interval '90 days'");
   await pool.query("delete from notifications where created_at < now() - interval '13 months'");
@@ -47,7 +49,7 @@ export const JOBS: [name: string, everySeconds: number, run: () => Promise<unkno
   ["whatsapp", 5, drain(() => deliverWhatsapp())], ["push", 1, drain(() => deliverPush())], ["push receipts", 300, () => checkReceipts()],
   ["store health", 60, drain(() => checkHealth())], ["missing orders", 60, drain(() => settleOverdue())], ["ask chat buyers", 600, drain(() => askChatBuyers())],
   ["unconfirmed orders", 30, drain(() => expireOrders())], ["release cashback", 30, drain(confirmDue)], ["send withdrawals", 10, drain(() => sendPayouts())], ["check withdrawals", 300, checkPayouts], ["check top-ups", 60, checkTopups],
-  ["alerts", 30, () => sendAlerts()], ["self check", 300, selfCheck], ["watch sellers", 3600, watchSellers], ["check the books", 3600, checkBooks], ["bank match", 1800, matchBankDays], ["tell the watcher", 60, ping], ["deal links", 20, drain(followLinks)], ["tidy deals", 600, tidyDeals], ["ranking", 300, refreshScores], ["tidy", 3600, tidy],
+  ["alerts", 30, () => sendAlerts()], ["self check", 300, selfCheck], ["watch sellers", 3600, watchSellers], ["look for patterns", 3600, watchRisk], ["check the books", 3600, checkBooks], ["bank match", 1800, matchBankDays], ["tell the watcher", 60, ping], ["deal links", 20, drain(followLinks)], ["tidy deals", 600, tidyDeals], ["ranking", 300, refreshScores], ["tidy", 3600, tidy],
 ];
 /** Each job has its own loop, so a slow or failing one never holds up the rest. */
 export function startWorker(log: { error: (o: unknown, m: string) => void }) {

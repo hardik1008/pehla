@@ -99,7 +99,7 @@ export async function watchSellers() {
     await raise(key, `Check on ${r.name}`, `In 90 days: ${r.orders} orders, ${r.returned} returned, ${r.overruled} times we sided with the shopper, ${r.silent} times they didn’t answer. Talk to them, or suspend the store.`);
   }
 }
-type By = { ownerOf: string } | { admin: string };
+type By = { ownerOf: string } | { admin: string; code: string };
 export async function decideMissing(id: string, approve: boolean, reason: string | null, by: By) {
   await tx(async (c) => {
     const [at] = await q(c, "select click_id from missing_orders where id = $1", [id]);
@@ -108,19 +108,20 @@ export async function decideMissing(id: string, approve: boolean, reason: string
     if (!m || ("ownerOf" in by && by.ownerOf !== m.brand_id)) throw notFound();
     if (m.status !== ("admin" in by ? "escalated" : "open")) throw conflict("decided", "This one has already been decided.");
     if (approve && "ownerOf" in by && m.brand_status === "suspended") throw SUSPENDED();
+    if ("admin" in by) await c.query("update missing_orders set decision_code = $2 where id = $1", [id, by.code]);
     if (approve) {
       // Judged by the day they reported it, not the day it was decided. A chat seller's yes is how they report an order.
       if (m.conversion_id) await correctOrder(c, m.conversion_id, m.amount_paise, id);
       const r = m.conversion_id ? { duplicate: false } : await recordOrder(m.brand_id, { clickId: m.click_id, orderId: m.order_ref, amountPaise: m.amount_paise }, { source: m.code && "ownerOf" in by ? (m.in_person ? "place" : "manual") : "missing", asOf: m.created_at, c });
       await c.query("update missing_orders set status = 'approved', decided_at = now() where id = $1", [id]);
       if (m.in_person) await followReport(c, m.click_id, "admin" in by ? by.admin : m.owner_id, { approved: true, amountPaise: m.amount_paise });
-      if (!r.duplicate) return; // "cashback tracked" already tells them
+      void r; // "cashback tracked" already tells them
     } else {
       await c.query("update missing_orders set status = $2, reason = $3, decided_at = now() where id = $1", [id, "admin" in by ? "closed" : "declined", reason]);
       await emit(c, "missing.declined", `${id}:${"admin" in by}`, m.user_id, { brand: m.name, why: reason ?? "", final: "admin" in by });
       if (m.in_person) await followReport(c, m.click_id, "admin" in by ? by.admin : m.owner_id, { approved: false, reason });
     }
-    if ("admin" in by) await c.query("insert into audit_log (actor_id, action, target) values ($1,$2,$3)", [by.admin, `missing.${approve ? "approved" : "closed"}`, id]);
+    if ("admin" in by) await c.query("insert into audit_log (actor_id, action, target, data) values ($1,$2,$3,$4)", [by.admin, `missing.${approve ? "approved" : "closed"}`, id, { code: by.code, ...(reason ? { reason } : {}) }]);
   });
 }
 export async function escalateMissing(userId: string, id: string) {

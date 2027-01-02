@@ -1,4 +1,4 @@
-import { back, CATEGORIES, type Offer } from "@cashvapas/shared";
+import { gives, CATEGORIES, type Offer } from "@cashvapas/shared";
 import { router } from "expo-router";
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { ActivityIndicator, FlatList, Image, Pressable, RefreshControl, ScrollView, TextInput, useWindowDimensions, View } from "react-native";
@@ -7,9 +7,9 @@ import { api } from "@/lib/api";
 import { Drops } from "@/lib/drops";
 import { Save } from "@/lib/saved";
 import { Button, color, font, Photo, Link, Problem, Star, tap, Text } from "@/lib/ui";
-const Card = memo(({ offer: o, width, sponsored }: { offer: Offer; width: number; sponsored?: boolean }) => <View style={{ width, marginBottom: 26 }}><Pressable accessibilityRole="link" accessibilityLabel={`${sponsored ? "Sponsored. " : ""}${o.brand.name}. ${o.brand.tagline}. ${back(o.publicBps, o.brand.reward)}${o.brand.rating ? `. Rated ${o.brand.rating}` : ""}`} onPress={() => { tap(); router.push(`/b/${o.brand.slug}`); }} style={({ pressed }) => ({ opacity: pressed ? 0.8 : 1 })}>
+const Card = memo(({ offer: o, width, sponsored }: { offer: Offer; width: number; sponsored?: boolean }) => <View style={{ width, marginBottom: 26 }}><Pressable accessibilityRole="link" accessibilityLabel={`${sponsored ? "Sponsored. " : ""}${o.brand.name}. ${o.brand.tagline}. ${gives(o, o.brand.reward)}${o.brand.rating ? `. Rated ${o.brand.rating}` : ""}`} onPress={() => { tap(); router.push(`/b/${o.brand.slug}`); }} style={({ pressed }) => ({ opacity: pressed ? 0.8 : 1 })}>
     <Photo brand={o.brand} /><View style={{ flexDirection: "row", alignItems: "center", gap: 6, marginTop: 9 }}><Text v="semi" numberOfLines={1} style={{ flex: 1, fontSize: 18 }}>{o.brand.name}</Text>{!!o.brand.rating && <><Star size={14} /><Text v="semi" style={{ fontSize: 15 }}>{o.brand.rating}</Text></>}</View>
-    <Text v="soft" numberOfLines={2} style={{ fontSize: 15, lineHeight: 20 }}>{o.brand.tagline}</Text><Text style={{ color: color.redText, fontFamily: font.bold, marginTop: 4 }}>{back(o.publicBps, o.brand.reward)}</Text></Pressable>
+    <Text v="soft" numberOfLines={2} style={{ fontSize: 15, lineHeight: 20 }}>{o.brand.tagline}</Text><Text style={{ color: color.redText, fontFamily: font.bold, marginTop: 4 }}>{gives(o, o.brand.reward)}</Text></Pressable>
   {sponsored && <View pointerEvents="none" style={{ position: "absolute", top: 8, left: 8, backgroundColor: "#1a1312", borderRadius: 7, paddingHorizontal: 9, paddingTop: 5, paddingBottom: 3 }}><Text v="semi" style={{ color: "#fff", fontSize: 13, lineHeight: 17 }}>Sponsored</Text></View>}
   <View style={{ position: "absolute", top: 8, right: 8 }}><Save slug={o.brand.slug} name={o.brand.name} /></View></View>);
 const SORTS = [["popular", "Popular"], ["new", "Newest"], ["rate", "Highest cashback"]] as const;

@@ -5,11 +5,11 @@ import { requireStaff, requireUser } from "../auth";
 import { brandCard } from "../cards";
 import { pool, q, tx } from "../db";
 import { bad, conflict, notFound } from "../errors";
-import { perPerson } from "../fields";
+import { categoryId, Hours, perPerson } from "../fields";
 import { emit } from "../events";
 import { clearFeedCache } from "../feed-cache";
-import { myBrand } from "../team";
-import { NewBrand, NewOffer } from "./studio";
+import { did, myBrand } from "../team";
+import { checkItems, contactOf, NewBrand, NewOffer } from "./studio";
 
 const Id = z.object({ id: z.uuid() });
 const ITEMS = BRAND_CHECKS.map((c) => c.id) as [string, ...string[]];
@@ -19,32 +19,76 @@ export async function profileRoutes(app: FastifyInstance) {
   // ---------- A startup's own details ----------
   /** The name and the website are what we checked, so a new one waits for our team. Everything else changes at once. */
   app.post("/v1/studio/brand/details", perPerson(20), async (req) => {
-    const own = await myBrand((await requireUser(req)).id), d = NewBrand.parse(req.body);
+    const u = await requireUser(req), own = await myBrand(u.id), d = NewBrand.parse(req.body);
     const waiting = await tx(async (c) => {
       const [b] = await q(c, "select * from brands where id = $1 for update", [own.id]);
       if (b.status === "suspended") throw conflict("suspended", "Your startup is suspended, so its details can’t be changed. Write to us from Help.");
-      const asked = { ...(d.name !== b.name ? { name: d.name } : {}), ...(d.websiteUrl !== b.website_url ? { websiteUrl: d.websiteUrl } : {}) }, big = Object.keys(asked).length > 0, now = b.status === "review";
+      const asked = { ...(d.name !== b.name ? { name: d.name } : {}), ...(d.websiteUrl !== b.website_url ? { websiteUrl: d.websiteUrl } : {}) }, big = Object.keys(asked).length > 0, now = ["review", "changes", "rejected"].includes(b.status);
       await c.query("update brands set tagline = $2, story = $3, category = $4, palette = $5, name = $6, website_url = $7, asked = $8, asked_at = case when $8::jsonb is null then null when asked = $8::jsonb then asked_at else now() end where id = $1",
         [b.id, d.tagline, d.story, d.category, d.palette, now ? d.name : b.name, now ? d.websiteUrl : b.website_url, big && !now ? JSON.stringify(asked) : null]);
+      await did(c, b.id, u.id, "page.details", b.id, { changed: [["name", d.name, b.name], ["link", d.websiteUrl, b.website_url], ["tagline", d.tagline, b.tagline], ["story", d.story, b.story], ["category", d.category, b.category], ["palette", d.palette, b.palette]].filter(([, x, y]) => x !== y).map(([k]) => k) });
       return big && !now;
     });
     clearFeedCache();
     return { waiting };
   });
+  const mobile = z.string().transform((s) => s.replace(/\D/g, "").replace(/^(?:0|91)(?=[6-9]\d{9}$)/, "")).pipe(z.string().regex(/^[6-9]\d{9}$/, "Enter a 10-digit mobile number.")).transform((s) => `+91${s}`), maybe = <T extends z.ZodType>(t: T) => z.preprocess((v) => (typeof v === "string" && !v.trim() ? null : v), t.nullable());
+  /** How to find them. Shown on their page, because that's what it's for. */
+  app.post("/v1/studio/brand/contact", perPerson(20), async (req) => {
+    const u = await requireUser(req), own = await myBrand(u.id);
+    const d = z.object({ sells: z.array(z.enum(["online", "chat", "person"])).max(3).transform((l) => [...new Set(l)].sort()), phone: maybe(mobile), whatsapp: maybe(mobile), instagram: maybe(z.string().trim().transform((s) => s.replace(/^@/, "")).pipe(z.string().regex(/^[\w.]{1,30}$/, "Enter your Instagram username, without spaces."))), contactEmail: maybe(z.string().trim().toLowerCase().pipe(z.email("Enter a full email address.").max(200))), serviceArea: z.string().trim().max(120, "Keep the area under 120 characters."), hours: Hours, billBy: z.enum(["any", "items"]) }).parse(req.body);
+    await tx(async (c) => {
+      const [b] = await q(c, "select * from brands where id = $1 for update", [own.id]);
+      if (b.status === "suspended") throw conflict("suspended", "Your startup is suspended, so its details can’t be changed. Write to us from Help.");
+      if (d.billBy === "items" && !(await q(c, "select 1 from products where brand_id = $1 and removed_at is null and state = 'published' and price_paise is not null limit 1", [b.id])).length) throw bad("billBy", "Add at least one product with a price first. Otherwise nobody can make a bill.");
+      await c.query("update brands set sells = $2, phone = $3, whatsapp = $4, instagram = $5, contact_email = $6, service_area = $7, hours = $8, bill_by = $9 where id = $1", [b.id, d.sells, d.phone, d.whatsapp, d.instagram, d.contactEmail, d.serviceArea, d.hours ? JSON.stringify(d.hours) : null, d.billBy]);
+      // We vouched for the old number, not this one.
+      const moved = (["phone", "whatsapp", "instagram"] as const).filter((k) => d[k] && d[k] !== b[k]);
+      if (moved.length) await c.query("delete from brand_checks where brand_id = $1 and item = 'contact'", [b.id]);
+      await did(c, b.id, u.id, "page.contact", b.id, { changed: moved });
+    });
+    clearFeedCache();
+    return { ok: true };
+  });
+  /** The owner's own switch. Hiding the page stops new visits. Orders already made carry on as usual. */
+  app.post("/v1/studio/brand/listing", perPerson(20), async (req) => {
+    const u = await requireUser(req), b = await myBrand(u.id), { listing } = z.object({ listing: z.enum(["draft", "published", "archived"]) }).parse(req.body);
+    await tx(async (c) => {
+      const r = await c.query("update brands set listing = $2 where id = $1 and listing <> $2", [b.id, listing]);
+      if (r.rowCount) await did(c, b.id, u.id, listing === "published" ? "page.published" : listing === "draft" ? "page.hidden" : "page.archived", b.id);
+    });
+    clearFeedCache();
+    return { ok: true };
+  });
+  /** They changed what we asked for. It goes back in the line. */
+  app.post("/v1/studio/brand/send", perPerson(5), async (req) => {
+    const u = await requireUser(req), b = await myBrand(u.id);
+    await tx(async (c) => {
+      const [x] = await q(c, "select status from brands where id = $1 for update", [b.id]);
+      if (x.status === "review") return;
+      if (x.status !== "changes") throw conflict("not_allowed", x.status === "rejected" ? "We decided not to list this startup. Ask us to look again from Help." : "There’s nothing to send right now.");
+      await c.query("update brands set status = 'review', status_at = now() where id = $1", [b.id]);
+      await did(c, b.id, u.id, "page.sent", b.id);
+    });
+    return { ok: true };
+  });
   /** A live offer stays live when its founder only adds budget or moves the end date. Anything a shopper was promised is checked again. */
   app.post("/v1/studio/offers/:id", perPerson(20), async (req) => {
-    const b = await myBrand((await requireUser(req)).id), { id } = Id.parse(req.params), o = NewOffer.parse(req.body);
+    const u = await requireUser(req), b = await myBrand(u.id), { id } = Id.parse(req.params), o = NewOffer.parse(req.body);
     const review = await tx(async (c) => {
       const [x] = await q(c, "select * from offers where id = $1 and brand_id = $2 for update", [id, b.id]);
       if (!x) throw notFound("We can’t find that offer.");
+      await checkItems(c, b.id, o.productIds);
       if (o.budgetPaise <= x.spent_paise) throw bad("budgetPaise", "The budget has to be more than this offer has already spent.");
       const [d] = await q(c, "select min(user_bps) low, max(user_bps) high from drops where offer_id = $1 and status in ('review','approved') and ends_at > now()", [id]);
       if (d.low !== null && o.memberBps >= d.low) throw conflict("drop", "You have a drop coming up that has to beat this rate. Choose a lower rate, or wait until it’s over.");
       if (d.high !== null && d.high + o.sharerBps + x.platform_bps > 9000) throw conflict("drop", "With your upcoming drop, cashback, sharing and fees would add up to more than 90%.");
-      const same = x.title === o.title && x.details === o.details && x.landing_url === o.landingUrl && x.coupon === o.coupon && x.public_bps === o.publicBps && x.member_bps === o.memberBps && x.sharer_bps === o.sharerBps && x.order_cap_paise === o.orderCapPaise && x.hold_days === o.holdDays;
-      const status = same && x.status !== "rejected" ? x.status : "review";
-      await c.query("update offers set title = $2, details = $3, landing_url = $4, coupon = $5, public_bps = $6, member_bps = $7, sharer_bps = $8, order_cap_paise = $9, hold_days = $10, budget_paise = $11, ends_at = $12, status = $13 where id = $1",
-        [id, o.title, o.details, o.landingUrl, o.coupon, o.publicBps, o.memberBps, o.sharerBps, o.orderCapPaise, o.holdDays, o.budgetPaise, o.endsAt ?? null, status]);
+      const same = x.title === o.title && x.details === o.details && x.landing_url === o.landingUrl && x.coupon === o.coupon && x.public_bps === o.publicBps && x.member_bps === o.memberBps && x.sharer_bps === o.sharerBps && x.order_cap_paise === o.orderCapPaise && x.hold_days === o.holdDays && x.min_order_paise === o.minOrderPaise && x.flat_paise === o.flatPaise && [...x.product_ids].sort().join() === o.productIds.join() && (x.starts_at?.getTime() ?? 0) === (o.startsAt ? Date.parse(o.startsAt) : 0);
+      // Only something that was never shown to anyone can go back to being a draft.
+      const resting = ["draft", "rejected", "archived"].includes(x.status), status = resting ? (o.draft ? "draft" : "review") : same ? x.status : "review";
+      await c.query("update offers set title = $2, details = $3, landing_url = $4, coupon = $5, public_bps = $6, member_bps = $7, sharer_bps = $8, order_cap_paise = $9, hold_days = $10, budget_paise = $11, ends_at = $12, status = $13, starts_at = $14, min_order_paise = $15, flat_paise = $16, product_ids = $17, status_reason = case when $13 = 'review' then null else status_reason end where id = $1",
+        [id, o.title, o.details, o.landingUrl, o.coupon, o.publicBps, o.memberBps, o.sharerBps, o.orderCapPaise, o.holdDays, o.budgetPaise, o.endsAt ?? null, status, o.startsAt ?? null, o.minOrderPaise, o.flatPaise, o.productIds]);
+      await did(c, b.id, u.id, "offer.changed", id, { title: o.title, status });
       return status === "review";
     });
     clearFeedCache();
@@ -75,11 +119,13 @@ export async function profileRoutes(app: FastifyInstance) {
   // ---------- Our team's checks ----------
   app.get("/v1/admin/brands/:id/profile", async (req): Promise<AdminBrandProfile> => {
     await requireStaff(req, "startups");
-    const { id } = Id.parse(req.params), [b] = await q(pool, "select name, website_url, asked, asked_at, status_reason, status_at from brands where id = $1", [id]);
+    const { id } = Id.parse(req.params), [b] = await q(pool, "select b.*, (select name from campuses where id = b.campus_id) campus from brands b where b.id = $1", [id]);
     if (!b) throw notFound();
-    const [checks, products] = await Promise.all([q(pool, `select k.item, k.note, k.checked_at "checkedAt", u.email by from brand_checks k join users u on u.id = k.checked_by where k.brand_id = $1`, [id]),
-      q(pool, `select id, name, about, kind, price_paise "pricePaise", photo, url, available, hidden_reason "hiddenReason" from products where brand_id = $1 and removed_at is null order by created_at desc`, [id])]);
-    return { asked: b.asked, askedAt: b.asked_at, statusReason: b.status_reason, statusAt: b.status_at, checks: checks as any, products: products as any };
+    const [checks, products, history] = await Promise.all([q(pool, `select k.item, k.note, k.checked_at "checkedAt", u.email by from brand_checks k join users u on u.id = k.checked_by where k.brand_id = $1`, [id]),
+      q(pool, `select id, name, about, kind, price_paise "pricePaise", photo, url, available, section, starts_at "startsAt", venue, state, hidden_reason "hiddenReason" from products where brand_id = $1 and removed_at is null order by created_at desc`, [id]),
+      q(pool, `select * from (select l.created_at at, u.email who, l.action, l.data->>'reason' reason from audit_log l left join users u on u.id = l.actor_id where l.target = $1::text and l.action like 'brand%'
+        union all select a.created_at, 'The founder', a.action, null from brand_activity a where a.brand_id = $1::uuid and a.action in ('page.sent','page.published','page.hidden','page.archived')) x order by at desc limit 50`, [id])]);
+    return { asked: b.asked, askedAt: b.asked_at, statusReason: b.status_reason, statusAt: b.status_at, checks: checks as any, products: products as any, history: history as any, contact: contactOf(b), category: b.category, campus: b.campus, listing: b.listing };
   });
   app.post("/v1/admin/brands/:id/checks", async (req) => {
     const admin = await requireStaff(req, "startups"), { id } = Id.parse(req.params), d = z.object({ item: z.enum(ITEMS), on: z.boolean(), note: z.string().trim().max(300).default("") }).parse(req.body);
@@ -91,6 +137,20 @@ export async function profileRoutes(app: FastifyInstance) {
       else await c.query("delete from brand_checks where brand_id = $1 and item = $2", [id, d.item]);
       await c.query("insert into audit_log (actor_id, action, target, data) values ($1,$2,$3,$4)", [admin.id, d.on ? "brand.checked" : "brand.unchecked", id, { item: d.item, ...(d.note ? { note: d.note } : {}) }]);
     });
+    return { ok: true };
+  });
+  /** Where shoppers find it. Moving it is our team's call, and the reason is kept. */
+  app.post("/v1/admin/brands/:id/placement", async (req) => {
+    const admin = await requireStaff(req, "startups"), { id } = Id.parse(req.params), d = z.object({ category: categoryId, campus: z.string().max(60).nullable(), reason: z.string().trim().min(5, "Say why in a few words.").max(300) }).parse(req.body);
+    await tx(async (c) => {
+      const [k] = d.campus ? await q(c, "select id from campuses where slug = $1", [d.campus]) : [{ id: null }];
+      if (!k) throw notFound("We can’t find that campus.");
+      const [b] = await q(c, "select category, campus_id from brands where id = $1 and kind = 'startup' for update", [id]);
+      if (!b) throw notFound();
+      await c.query("update brands set category = $2, campus_id = $3 where id = $1", [id, d.category, k.id]);
+      await c.query("insert into audit_log (actor_id, action, target, data) values ($1,'brand.placement',$2,$3)", [admin.id, id, { from: { category: b.category, campusId: b.campus_id }, to: { category: d.category, campus: d.campus }, reason: d.reason }]);
+    });
+    clearFeedCache();
     return { ok: true };
   });
   app.post("/v1/admin/brands/:id/details", async (req) => {

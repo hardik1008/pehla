@@ -1,4 +1,4 @@
-import { GIFT_CARDS, GIFT_STEP, inr, points, splitOrder, type Reward } from "@cashvapas/shared";
+import { GIFT_CARDS, GIFT_STEP, inr, points, splitOrder, type Reward, type Terms } from "@cashvapas/shared";
 import { config } from "./config";
 import type { PoolClient } from "pg";
 import { q, tx, pool, type Db } from "./db";
@@ -18,9 +18,13 @@ export const SUSPENDED = () => conflict("suspended", "Your startup is suspended,
 const ROOM = "least(o.budget_paise - o.spent_paise, coalesce(a.balance_paise, 0) + b.credit_paise)";
 /** How much of one order counts, in whole tens of rupees. Never more than the startup can pay for, so a visit can't be promised money that isn't there. */
 export const capFor = (bps = "o.member_bps") => `(case when b.kind = 'partner' then o.order_cap_paise else least(o.order_cap_paise, floor(greatest(${ROOM}, 0) * 10000.0 / greatest(${bps} + o.sharer_bps + o.platform_bps, 1) / 1000) * 1000)::bigint end)`;
-/** Shared by offers and drops. Expects aliases o (offers), b (brands), a (brand_funds account). */
-export const OFFER_IS_OPEN = `o.status = 'live' and b.status = 'approved' and (o.ends_at is null or o.ends_at > now()) and ${ROOM} > 0 and ${capFor()} >= 10000
-  and exists (select 1 from connections x where x.brand_id = b.id and x.status = 'live')`;
+/** Our team said yes, and the owner has the page switched on. */
+export const VISIBLE = "b.status = 'approved' and b.listing = 'published'";
+/** Shared by offers and drops. Chosen items only work where a person checks the bill, because a website tells us the total and nothing else. Expects aliases o (offers), b (brands), a (brand_funds account). */
+export const OFFER_IS_OPEN = `o.status = 'live' and ${VISIBLE} and (o.starts_at is null or o.starts_at <= now()) and (o.ends_at is null or o.ends_at > now()) and ${ROOM} > 0 and ${capFor()} >= greatest(10000, o.min_order_paise)
+  and exists (select 1 from connections x where x.brand_id = b.id and x.status = 'live' and (x.method = 'manual' or o.product_ids = '{}'))`;
+/** What a visit was promised, from its own row. A drop place has its own rate, so a fixed reward doesn't apply to it. */
+export const termsOf = (k: any, drop = false): Terms => ({ reward: k.reward, userBps: k.user_bps, sharerBps: k.sharer_bps, platformBps: k.platform_bps, orderCapPaise: k.order_cap_paise, minOrderPaise: k.min_order_paise, flatPaise: drop ? null : k.flat_paise });
 const LOW_FUNDS = 500_00;
 export async function resolveSharer(ref?: string): Promise<string | null> {
   return ref ? (await q(pool, "select id from users where ref_code = $1", [ref]))[0]?.id ?? null : null;
@@ -66,9 +70,9 @@ export async function openVisit(db: Db, offerId: string, user: Who, ref?: string
   const sharerId = sharer && sharer !== user?.id && sharer !== o.owner_id && !o.sharer_works_here ? sharer : null;
   const userBps = !user || user.id === o.owner_id || o.works_here ? 0 : user.isMember ? o.member_bps : o.public_bps;
   const [click] = await q(db, `
-    insert into clicks (offer_id, brand_id, user_id, sharer_id, user_bps, sharer_bps, platform_bps, order_cap_paise, hold_days, reward, in_person)
-    values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) returning id`,
-    [o.id, o.brand_id, user?.id ?? null, sharerId, userBps, sharerId ? o.sharer_bps : 0, o.platform_bps, o.order_cap_paise, o.hold_days, o.reward, !!how.inPerson]);
+    insert into clicks (offer_id, brand_id, user_id, sharer_id, user_bps, sharer_bps, platform_bps, order_cap_paise, hold_days, reward, in_person, offer_version, min_order_paise, flat_paise)
+    values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) returning id`,
+    [o.id, o.brand_id, user?.id ?? null, sharerId, userBps, sharerId ? o.sharer_bps : 0, o.platform_bps, o.order_cap_paise, o.hold_days, o.reward, !!how.inPerson, o.version, o.min_order_paise, o.flat_paise]);
   return { o, id: click.id };
 }
 
@@ -115,7 +119,7 @@ export async function recordOrder(brandId: string, input: { clickId: string; ord
       if (old) return old;
       if (await useClaim(c, k.claim_id)) claimId = k.claim_id; else userBps = k.base_user_bps;
     }
-    const s = splitOrder(input.amountPaise, { reward: k.reward, userBps, sharerBps: k.sharer_bps, platformBps: k.platform_bps, orderCapPaise: k.order_cap_paise });
+    const s = splitOrder(input.amountPaise, termsOf({ ...k, user_bps: userBps }, !!claimId));
     const [v] = k.fresh ? await q(c, `
       insert into conversions (click_id, brand_id, offer_id, external_id, user_id, sharer_id, amount_paise, cashback_paise, sharer_paise, platform_paise, confirm_at, claim_id, user_bps, source, reward)
       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10, now() + make_interval(days => $11), $12, $13, $14, $15) on conflict (brand_id, external_id) do nothing returning id, status, confirm_at`,
@@ -178,7 +182,7 @@ export async function refundOrder(brandId: string, r: { orderId: string; refundI
   if (!Number.isSafeInteger(r.amountPaise) || r.amountPaise <= 0) throw bad("amount", "The refund has no amount.");
   const run = async (c: PoolClient) => {
     await lockOrder(c, brandId, r.orderId);
-    const [v] = await q(c, "select v.*, b.name, k.sharer_bps, k.platform_bps, k.order_cap_paise from conversions v join brands b on b.id = v.brand_id join clicks k on k.id = v.click_id where v.brand_id = $1 and v.external_id = $2 for update of v", [brandId, r.orderId]);
+    const [v] = await q(c, "select v.*, b.name, k.sharer_bps, k.platform_bps, k.order_cap_paise, k.min_order_paise, k.flat_paise from conversions v join brands b on b.id = v.brand_id join clicks k on k.id = v.click_id where v.brand_id = $1 and v.external_id = $2 for update of v", [brandId, r.orderId]);
     if (!v) return early(c, brandId, r.orderId, how, r);
     const [old] = await q(c, "select 1 from refunds where brand_id = $1 and refund_id = $2", [brandId, r.refundId]);
     if (old || v.status === "reversed") return { id: v.id, status: v.status };
@@ -187,7 +191,7 @@ export async function refundOrder(brandId: string, r: { orderId: string; refundI
     const refunded = Math.min(v.amount_paise, r.soFar ? Math.max(v.refunded_paise, r.amountPaise) : v.refunded_paise + r.amountPaise);
     if (refunded === v.refunded_paise) return { id: v.id, status: v.status };
     if (refunded === v.amount_paise) return reverseOrder(brandId, r.orderId, { c }); // nothing kept: the same as cancelling
-    const s = splitOrder(v.amount_paise - refunded, { reward: v.reward, userBps: v.user_bps, sharerBps: v.sharer_bps, platformBps: v.platform_bps, orderCapPaise: v.order_cap_paise });
+    const s = splitOrder(v.amount_paise - refunded, termsOf(v, !!v.claim_id));
     const back = { user: v.cashback_paise - s.cashback, sharer: v.sharer_paise - s.sharer, platform: v.platform_paise - s.platform }, cost = back.user + back.sharer + back.platform;
     // The same refund, sent for another order at the same moment, may have got here first.
     if (!(await c.query("insert into refunds (brand_id, refund_id, conversion_id, amount_paise) values ($1,$2,$3,$4) on conflict do nothing", [brandId, r.refundId, v.id, r.amountPaise])).rowCount) return { id: v.id, status: v.status };
@@ -241,10 +245,10 @@ export async function reverseOrder(brandId: string, orderId: string, how: Return
 export async function correctOrder(c: PoolClient, id: string, amountPaise: number, ref: string) {
   const [at] = await q(c, "select brand_id, external_id from conversions where id = $1", [id]);
   await lockOrder(c, at.brand_id, at.external_id);
-  const [v] = await q(c, "select v.*, b.name, b.owner_id, k.sharer_bps, k.platform_bps, k.order_cap_paise from conversions v join brands b on b.id = v.brand_id join clicks k on k.id = v.click_id where v.id = $1 for update of v", [id]);
+  const [v] = await q(c, "select v.*, b.name, b.owner_id, k.sharer_bps, k.platform_bps, k.order_cap_paise, k.min_order_paise, k.flat_paise from conversions v join brands b on b.id = v.brand_id join clicks k on k.id = v.click_id where v.id = $1 for update of v", [id]);
   if (v.status === "confirmed") throw conflict("already_confirmed", "The return window has closed and the cashback was released.");
   if ((await q(c, "select 1 from conversions where click_id = $1 and id <> $2 and status <> 'reversed'", [v.click_id, id])).length) throw conflict("entered_again", "The seller has entered this order again, so approving it would pay twice. Decline it and tell the shopper.");
-  const s = splitOrder(amountPaise, { userBps: v.user_bps, sharerBps: v.sharer_bps, platformBps: v.platform_bps, orderCapPaise: v.order_cap_paise });
+  const s = splitOrder(amountPaise, termsOf(v, !!v.claim_id));
   const had = v.status === "reversed" ? { cashback: 0, sharer: 0, platform: 0 } : { cashback: v.cashback_paise, sharer: v.sharer_paise, platform: v.platform_paise };
   const more = { cashback: s.cashback - had.cashback, sharer: s.sharer - had.sharer, platform: s.platform - had.platform }, cost = more.cashback + more.sharer + more.platform;
   await c.query("update conversions set status = 'pending', amount_paise = $2, refunded_paise = 0, cashback_paise = $3, sharer_paise = $4, platform_paise = $5, checked_at = now(), confirm_at = greatest(confirm_at, now()) where id = $1", [id, amountPaise, s.cashback, s.sharer, s.platform]);
@@ -265,6 +269,7 @@ export async function confirmDue(limit = 200): Promise<number> {
       select v.*, b.name from conversions v join brands b on b.id = v.brand_id join accounts a on a.kind = 'brand_funds' and a.owner_id = v.brand_id
       where v.status = 'pending' and v.confirm_at <= now() and a.balance_paise >= ${FRESH("v.brand_id")} and b.status <> 'suspended'
         and not exists (select 1 from missing_orders m where m.conversion_id = v.id and m.status = 'escalated') -- our team is still looking
+        and not exists (select 1 from orders o where o.click_id = v.click_id and o.hand_later and o.handover <> 'done') -- paid for, but the customer doesn't have it yet
       order by v.confirm_at limit $1 for update of v skip locked`, [limit]);
     // Concurrent batches can't deadlock if each takes everything it needs up front, in one order: new wallets, then all wallets.
     // This must come after picking the orders. One that came due in between would have its wallet made or locked too late.
